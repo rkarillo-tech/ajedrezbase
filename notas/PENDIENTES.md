@@ -71,6 +71,13 @@ La IA local (Ollama) se equivocaba al explicar posiciones (piezas que no atacaba
 - ✅ **G2** (1.67.0). **Probabilidades** de Stockfish 19 (`UCI_ShowWDL`): «blancas ganan 62 % · tablas 30 % · negras 8 %», y en los errores «tus opciones de ganar bajan del 70 % al 15 %». Con el motor de respaldo, estimadas a partir de la evaluación.
 - ✅ **G3** (1.68.0). **Quitar la IA**: el profesor IA, sus ajustes y la parte de IA del entrenador, del informe, de la partida contra la CPU y del repertorio, con la ayuda y las pruebas. Las utilidades del motor que usaban el entrenador y las estructuras pasan a `src/app/34-utilidades.js`. Los ajustes guardados de la IA (con la clave) se borran al abrir.
 
+## H. Rival humano más humano y sincronización en Android (petición del 5/12/2026)
+
+- ✅ **H1** (1.70.0). **Maia-2 para el rival humano** (`src/maia.js`, `src/app/41-maia.js`, `assets/maia/maia2-rapid.bin`): red neuronal (MIT, CSSLab) que da la probabilidad de cada jugada según el Elo. Cálculo propio con SIMD de WebAssembly en un Worker; pesos de 28 MB descargados una vez y guardados en IndexedDB. Validada con 3000 posiciones reales (notas/v1.70.0.md): su favorita coincide con la persona el 53 % de las veces (el rival de antes, el 40 %). Se evitaron Maia (GPL-3.0) y Maia-3 (AGPL-3.0) por la licencia.
+- ✅ **H2** (1.70.0). **Sincronización en Android**: textos corregidos (Edge para Android no deja vincular un archivo), «📤 Enviar copia» con el menú Compartir, selectores sin filtro de tipo en Android y vincular un archivo existente cuando el navegador no deja crear uno.
+- **H3**. Quedan por probar en dispositivos reales: Chrome para Android con un archivo de Google Drive (escritura y permiso al volver a abrir) y el menú Compartir de Edge para Android. Las pruebas automáticas simulan los dos navegadores.
+- **H4**. Ideas para más adelante con Maia-2: avisar en el informe de la partida cuando una jugada tuya es «muy humana pero mala» (la red la daba muy probable y Stockfish la castiga), y elegir el Elo del rival a partir de tus partidas.
+
 ## Orden previsto
 
 1. ✅ 1.52.1: A1 y A2.
@@ -88,4 +95,5 @@ La IA local (Ollama) se equivocaba al explicar posiciones (piezas que no atacaba
 13. ✅ 1.65.0: F2, F3 y D4 (con una prueba).
 14. ✅ 1.66.0: G1 · ✅ 1.67.0: G2 · ✅ 1.68.0: G3.
 15. ✅ 1.69.0: D3.
-16. Después: B6, B7 y D5 según haga falta. D1 queda pendiente de que lo revise una persona.
+16. ✅ 1.70.0: H1 y H2.
+17. Después: B6, B7, D5 y H3 según haga falta. D1 queda pendiente de que lo revise una persona.

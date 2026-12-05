@@ -84,6 +84,16 @@ def nueva_pagina(ctx, url=URL, plegado=False):
     return pg, errores
 
 
+_maia = {}
+
+
+def servir_maia(r):
+    """1.70: los pesos de Maia-2 (28 MB) se sirven desde el repositorio, no desde el sitio publicado"""
+    if "bin" not in _maia:
+        _maia["bin"] = (ROOT / "assets" / "maia" / "maia2-rapid.bin").read_bytes()
+    r.fulfill(status=200, body=_maia["bin"], headers={"Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*"})
+
+
 def contexto(browser, **kw):
     kw.setdefault("viewport", {"width": 1400, "height": 1000})
     ctx = browser.new_context(**kw)
@@ -91,6 +101,7 @@ def contexto(browser, **kw):
     ctx.route("**/unpkg.com/**", lambda r: r.abort())
     ctx.route("**/cdn.jsdelivr.net/**", lambda r: r.abort())
     ctx.route("**/*lichess*/**", lambda r: r.abort())
+    ctx.route("**/assets/maia/maia2-rapid.bin", servir_maia)
     return ctx
 
 
@@ -1217,6 +1228,127 @@ def prueba_rival_humano(browser):
     ctx.close()
 
 
+def prueba_maia(browser):
+    print("Novedades 1.70: rival humano con Maia-2 (red neuronal entrenada con partidas reales)")
+    ctx = contexto(browser)
+    descargas = []
+    ctx.unroute("**/assets/maia/maia2-rapid.bin")
+    ctx.route("**/assets/maia/maia2-rapid.bin", lambda r: (descargas.append(r.request.url), servir_maia(r)))
+    pg, errores = nueva_pagina(ctx)
+    pg.wait_for_function("Engine.ready", timeout=20000)
+    # En el diálogo: con un rival humano se elige cómo decide, y se avisa de la descarga
+    pg.click("#playCpuToggle")
+    pg.select_option("#cpuLevel", "8")
+    comprobar(pg.is_hidden("#cpuHumanWrap") and pg.is_hidden("#cpuMaiaInfo"), "con un nivel normal no aparece la elección del rival humano")
+    pg.select_option("#cpuLevel", "h1400")
+    comprobar(pg.is_visible("#cpuHumanWrap") and pg.input_value("#cpuHumanEngine") == "maia" and pg.is_visible("#cpuMaiaInfo") and "28 MB" in pg.inner_text("#cpuMaiaInfo"),
+              "con un rival humano se elige cómo decide (🧠 Maia-2 por defecto) y se avisa de que la primera vez se descarga (28 MB)")
+    pg.select_option("#cpuHumanEngine", "rules")
+    comprobar(pg.is_hidden("#cpuMaiaInfo"), "con «Stockfish con reglas» no hace falta descargar nada")
+    pg.select_option("#cpuHumanEngine", "maia")
+    pg.select_option("#cpuOpponent", "two")
+    comprobar(pg.is_hidden("#cpuHumanWrap"), "entre dos personas no hay rival que elegir")
+    pg.select_option("#cpuOpponent", "cpu")
+    # Si no quieres descargarla, juega con Stockfish y reglas (y queda elegido)
+    pg.evaluate("window._confirm = window.confirm; window.confirm = () => false")
+    pg.select_option("#cpuColor", "1")
+    pg.select_option("#cpuClock", "")
+    pg.select_option("#cpuFrom", "new")
+    pg.click("#cpuStartBtn")
+    pg.wait_for_function("ui.cpu.on", timeout=10000)
+    comprobar(pg.evaluate("!ui.cpu.maia && settings.humanEngine === 'rules' && !MaiaRival.busy && !MaiaRival.ready") and not descargas and "Stockfish y reglas" in pg.inner_text("#cpuBox"),
+              "si no aceptas la descarga, el rival juega con Stockfish y reglas, sin descargar nada, y queda así elegido")
+    pg.locator("#cpuBox [data-c=stop]").click()
+    pg.evaluate("window.confirm = window._confirm")
+    # Aceptada: se descarga una vez, arranca en un Worker y el panel lo dice
+    pg.click("#playCpuToggle")
+    comprobar(pg.input_value("#cpuHumanEngine") == "rules", "el diálogo recuerda la elección")
+    pg.select_option("#cpuHumanEngine", "maia")
+    pg.select_option("#cpuLevel", "h1400")
+    pg.select_option("#cpuColor", "1")
+    pg.select_option("#cpuFrom", "new")
+    pg.click("#cpuStartBtn")
+    pg.wait_for_function("ui.cpu.on && ui.cpu.maia", timeout=10000)
+    pg.wait_for_function("MaiaRival.ready", timeout=90000)
+    pg.wait_for_function("$('cpuBox').textContent.includes('🧠 Maia-2') && !$('cpuBox').textContent.includes('descargando')", timeout=10000)
+    comprobar(len(descargas) == 1 and pg.evaluate("!!MaiaRival.w && maiaStored()") and "Maia-2 lista" in pg.inner_text("#toast"),
+              "al aceptar, la red se descarga una sola vez, arranca en un Worker, se avisa y el panel dice «🧠 Maia-2»")
+    comprobar(pg.evaluate("settings.humanEngine") == "maia", "y queda elegida para la próxima vez")
+    r = pg.evaluate("""(async () => { const s = Chess.parseFen(Chess.START_FEN), L = Chess.legal(s), r = await MaiaRival.predict(s, L, 1500, 1500);
+        const i = L.findIndex(m => Chess.uci(m) === 'g1f3'); return { p: r.probs[i], n: r.probs.length, sum: r.probs.reduce((a, b) => a + b, 0), v: r.value, ms: r.ms, simd: MaiaRival.simd }; })()""")
+    comprobar(abs(r["p"] - 0.334) < 0.01 and r["n"] == 20 and abs(r["sum"] - 1) < 1e-3 and abs(r["v"] - 0.41) < 0.02,
+              f"en el navegador da las mismas probabilidades que maia2 en PyTorch (Cf3 {r['p']:.1%}; 33,4 %), en {r['ms']} ms{' con SIMD' if r['simd'] else ' sin SIMD'}")
+    pg.locator("#cpuBox [data-c=stop]").click()
+    # Desde una posición de medio juego (fuera de la apertura): la jugada la elige la red
+    pg.click('.tab-btn[data-tab="study"]')
+    pg.fill("#moveInput", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Na5 10. Bc2 c5 11. d4 Qc7 12. Nbd2")
+    pg.click("#importBtn")
+    pg.evaluate("document.activeElement.blur(); goTo(Pgn.mainlineFrom(game.root).pop()); MaiaRival.ms = 0")
+    pg.click("#playCpuToggle")
+    pg.select_option("#cpuLevel", "h1400")
+    pg.select_option("#cpuColor", "1")
+    pg.select_option("#cpuClock", "")
+    pg.select_option("#cpuFrom", "here")
+    pg.click("#cpuStartBtn")
+    pg.wait_for_function("ui.cpu.on && !ui.cpu.thinking && cur().state.t === 1 && Pgn.pathTo(cur()).length === 25", timeout=30000)
+    r = pg.evaluate("""(async () => { const n = cur(), s = n.parent.state, L = Chess.legal(s), r = await MaiaRival.predict(s, L, 1400, 1400);
+        const i = L.findIndex(m => Chess.uci(m) === n.uci); return { uci: n.uci, p: r.probs[i], top: Chess.uci(L[r.probs.indexOf(Math.max(...r.probs))]), ev: ui.cpu.lastEval, ms: MaiaRival.ms }; })()""")
+    comprobar(r["ms"] > 0 and r["p"] >= 0.01 and r["ev"] and isinstance(r["ev"].get("cp"), int),
+              f"fuera de la apertura juega la red: {r['uci']} (la red le daba un {r['p']:.0%}; su favorita, {r['top']}), con su valoración para decidir las tablas")
+    pg.locator("#cpuBox [data-c=stop]").click()
+    # Una revancha contra un nivel normal no cambia cómo decide el rival humano
+    pg.click("#playCpuToggle")
+    pg.select_option("#cpuLevel", "8")
+    pg.select_option("#cpuFrom", "new")
+    pg.click("#cpuStartBtn")
+    pg.wait_for_function("ui.cpu.on && !ui.cpu.human", timeout=10000)
+    pg.locator("#cpuBox [data-c=resign]").click()
+    pg.locator("#cpuBox [data-c=rematch]").click()
+    comprobar(pg.evaluate("ui.cpu.on && !ui.cpu.human && settings.humanEngine === 'maia'"), "una revancha contra un nivel normal no cambia cómo decide el rival humano")
+    pg.locator("#cpuBox [data-c=stop]").click()
+    # ⚙ Ajustes › Motor: estado y borrar
+    pg.click("#settingsBtn")
+    revelar(pg, "#maiaStatus")
+    comprobar("Lista en este navegador" in pg.inner_text("#maiaStatus") and "Borrar Maia-2" in pg.inner_text("#maiaBtns"), "Ajustes › Motor dice que Maia-2 está lista y deja borrarla")
+    pg.close()
+    # Otra pestaña, sin acceso al sitio: arranca desde la copia guardada en el navegador, sin preguntar ni descargar
+    ctx.unroute("**/assets/maia/maia2-rapid.bin")
+    ctx.route("**/assets/maia/maia2-rapid.bin", lambda r: (descargas.append(r.request.url), r.abort()))
+    pg, err2 = nueva_pagina(ctx)
+    pg.wait_for_function("Engine.ready", timeout=20000)
+    pg.evaluate("window.confirm = m => { if (/Maia-2/.test(m)) window._preguntado = true; return true; }")
+    pg.click("#playCpuToggle")
+    pg.select_option("#cpuLevel", "h1200")
+    comprobar("ya está en este navegador" in pg.inner_text("#cpuMaiaInfo"), "el diálogo dice que Maia-2 ya está en el navegador")
+    pg.select_option("#cpuColor", "1")
+    pg.select_option("#cpuFrom", "new")
+    pg.click("#cpuStartBtn")
+    pg.wait_for_function("MaiaRival.ready", timeout=60000)
+    comprobar(len(descargas) == 1 and not pg.evaluate("!!window._preguntado") and pg.evaluate("ui.cpu.maia"), "en otra pestaña arranca desde la copia guardada, sin preguntar ni volver a descargar (funciona sin conexión)")
+    pg.locator("#cpuBox [data-c=stop]").click()
+    pg.evaluate("window.confirm = () => true")
+    pg.click("#settingsBtn")
+    revelar(pg, "#maiaStatus")
+    pg.locator("#maiaBtns [data-maia=del]").click()
+    pg.wait_for_function("!maiaStored() && !MaiaRival.ready", timeout=10000)
+    comprobar(pg.evaluate("EngineCache.get('maia2-rapid-1').then(x => !(x instanceof ArrayBuffer))") and "Sin descargar" in pg.inner_text("#maiaStatus") and "Descargar Maia-2" in pg.inner_text("#maiaBtns"),
+              "«🗑 Borrar Maia-2» la quita del navegador y deja volver a descargarla")
+    # Si la descarga falla, se avisa y el rival juega con Stockfish y reglas
+    pg.evaluate("closeModals()")
+    pg.click("#playCpuToggle")
+    pg.select_option("#cpuLevel", "h1200")
+    pg.select_option("#cpuHumanEngine", "maia")
+    pg.select_option("#cpuColor", "-1")
+    pg.select_option("#cpuFrom", "new")
+    pg.click("#cpuStartBtn")
+    pg.wait_for_function("$('toast').textContent.includes('No se pudo preparar Maia-2')", timeout=20000)
+    pg.wait_for_function("ui.cpu.on && !ui.cpu.thinking && cur().state.t === -1", timeout=30000)
+    comprobar(not pg.evaluate("MaiaRival.ready") and "Stockfish y reglas" in pg.inner_text("#cpuBox"), "si no se puede descargar, se avisa y el rival juega igualmente, con Stockfish y reglas")
+    pg.locator("#cpuBox [data-c=stop]").click()
+    comprobar(not errores and not err2, "sin errores de JavaScript" + (": " + "; ".join(errores + err2) if errores or err2 else ""))
+    ctx.close()
+
+
 def prueba_rival_explorador_y_piensa(browser):
     print("Novedades 1.17: preparar un rival, valoración en el explorador y «Piensa conmigo»")
     ctx = contexto(browser)
@@ -1627,7 +1759,9 @@ def prueba_sincronizacion(browser):
     C, errC = nueva_pagina(ctxC)
     C.wait_for_function("syncState === 'unsupported'", timeout=10000)
     C.click("#settingsBtn")
-    comprobar("Copia de seguridad" in C.inner_text("#syncStatus") and C.locator("#syncBtns button").count() == 0, "donde el navegador no puede vincular un archivo, se explica la alternativa")
+    comprobar("Guardar copia" in C.inner_text("#syncStatus") and "Restaurar copia" in C.inner_text("#syncStatus") and C.locator("#syncBtns button").all_inner_texts() == ["⬇ Guardar copia", "⬆ Restaurar copia"],
+              "donde el navegador no puede vincular un archivo, se explica la alternativa y sus botones están ahí mismo")
+    comprobar(C.is_hidden("#libShare"), "en el ordenador no aparece «📤 Enviar copia» (se guarda como siempre)")
     C.keyboard.press("Escape")
     C.evaluate(guardar, ["Cuatro", "1. Nf3 d5 *"])
     copia = pathlib.Path(tempfile.mkdtemp()) / "copia.json"
@@ -1648,6 +1782,85 @@ def prueba_sincronizacion(browser):
     comprobar("Antigua" in titulos(C), "las copias de versiones anteriores se siguen pudiendo restaurar")
     comprobar(not errC, "sin errores de JavaScript" + (": " + "; ".join(errC) if errC else ""))
     ctxA.close(); ctxB.close(); ctxC.close()
+
+
+ANDROID_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36 EdgA/132.0.0.0"
+
+
+def prueba_sincronizacion_android(browser):
+    print("Novedades 1.70: sincronizar y pasar copias en Android")
+    import json as _json, tempfile
+    # Edge para Android: sin selectores de archivos; el menú «Compartir» sólo admite algunos tipos (no .json, como en Chrome)
+    ctx = contexto(browser, viewport={"width": 412, "height": 900}, is_mobile=True, has_touch=True, user_agent=ANDROID_UA)
+    ctx.add_init_script("""delete window.showSaveFilePicker; delete window.showOpenFilePicker; try { delete Window.prototype.showSaveFilePicker; delete Window.prototype.showOpenFilePicker; } catch (e) {}
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: d => !!(d && d.files && d.files.every(f => f.type === 'text/plain')) });
+      Object.defineProperty(navigator, 'share', { configurable: true, value: async d => { const f = d.files[0]; window.__shared = { name: f.name, type: f.type, text: await f.text() }; } });""")
+    pg, errores = nueva_pagina(ctx)
+    pg.wait_for_function("syncState === 'unsupported'", timeout=10000)
+    pg.evaluate("""(async () => { const g = Pgn.parseGame('1. e4 c5 2. Nf3 d6 *', { lang: 'en' }).game; setGame(g, { name: 'Siciliana del móvil', noConfirm: true }); await saveToLibrary({ silent: true, force: true }); })()""")
+    pg.wait_for_function("[...Lib.games.values()].some(r => r.title === 'Siciliana del móvil')")
+    pg.evaluate("openSettings()")
+    revelar(pg, "#syncStatus")
+    txt = pg.inner_text("#syncStatus")
+    comprobar("Edge, Firefox y Samsung Internet para Android" in txt and "Enviar copia" in txt and pg.locator("#syncBtns button").all_inner_texts() == ["📤 Enviar copia", "⬇ Guardar copia", "⬆ Restaurar copia"],
+              "en Edge para Android se dice claro que no puede vincular un archivo y se ofrece «📤 Enviar copia» a Drive")
+    pg.click('[data-sync="share"]')
+    pg.wait_for_function("!!window.__shared", timeout=10000)
+    sh = pg.evaluate("window.__shared")
+    datos = _json.loads(sh["text"])
+    comprobar(sh["name"].startswith("ajedrezbase_copia_") and sh["name"].endswith(".txt") and sh["type"] == "text/plain" and datos.get("sync") and any(g.get("title") == "Siciliana del móvil" for g in datos["games"]),
+              f"«📤 Enviar copia» abre el menú Compartir con la copia completa (como .txt, porque el navegador no deja compartir .json): {sh['name']}")
+    comprobar("Copia enviada" in pg.inner_text("#toast"), "y explica cómo abrirla en el otro dispositivo")
+    pg.evaluate("closeModals()")
+    pg.click('.tab-btn[data-tab="library"]')
+    comprobar(pg.is_visible("#libShare") and pg.evaluate("$('jsonFileInput').hasAttribute('accept')") is False,
+              "en la Biblioteca también está «📤 Enviar copia», y «⬆ Restaurar copia» deja elegir cualquier archivo (en Android los .json de Drive salían en gris)")
+    # La copia compartida (.txt) se restaura en otro dispositivo
+    ctx2 = contexto(browser, viewport={"width": 412, "height": 900}, is_mobile=True, has_touch=True, user_agent=ANDROID_UA)
+    pg2, err2 = nueva_pagina(ctx2)
+    copia = pathlib.Path(tempfile.mkdtemp()) / sh["name"]
+    copia.write_text(sh["text"], encoding="utf-8")
+    pg2.click('.tab-btn[data-tab="library"]')
+    pg2.set_input_files("#jsonFileInput", str(copia))
+    pg2.wait_for_function("[...Lib.games.values()].some(r => r.title === 'Siciliana del móvil')", timeout=10000)
+    comprobar("Copia restaurada" in pg2.inner_text("#toast"), "la copia enviada como .txt se restaura igual en el otro dispositivo")
+    comprobar(not errores and not err2, "sin errores de JavaScript" + (": " + "; ".join(errores + err2) if errores or err2 else ""))
+    ctx.close(); ctx2.close()
+    # Chrome para Android: puede abrir un archivo y escribir en él, pero no crear uno; el selector no filtra por tipo
+    archivo = {"txt": "", "m": 1000}
+    ctx = contexto(browser, viewport={"width": 412, "height": 900}, is_mobile=True, has_touch=True, user_agent=ANDROID_UA.replace(" EdgA/132.0.0.0", ""))
+    ctx.expose_function("__rd", lambda: _json.dumps(archivo))
+    def wr(txt):
+        archivo["txt"] = txt; archivo["m"] += 1
+    ctx.expose_function("__wr", wr)
+    ctx.add_init_script("""delete window.showSaveFilePicker; try { delete Window.prototype.showSaveFilePicker; } catch (e) {}
+      window.__mk = (escribe) => Object.assign({ name: 'ajedrezbase_copia_2026-12-01.json',
+        getFile: async () => { const f = JSON.parse(await window.__rd()); return { lastModified: f.m, text: async () => f.txt }; },
+        queryPermission: async () => 'granted', requestPermission: async () => 'granted' },
+        escribe === false ? {} : { createWritable: async () => { let pend = ''; return { write: async t => { pend = t; }, close: async () => { await window.__wr(pend); } }; } });
+      window.showOpenFilePicker = async (o) => { window.__opts = o || null; return [window.__mk(window.__escribe)]; };""")
+    pg, errores = nueva_pagina(ctx)
+    pg.wait_for_function("syncState === 'none'", timeout=10000)
+    pg.evaluate("openSettings()")
+    revelar(pg, "#syncStatus")
+    comprobar(pg.locator("#syncBtns button").all_inner_texts() == ["📂 Usar un archivo que ya existe"] and "no deja crear el archivo" in pg.inner_text("#syncStatus"),
+              "si el navegador puede abrir un archivo pero no crearlo, deja usar uno que ya exista (antes no dejaba nada)")
+    # Primero, uno en el que no se puede escribir: se avisa y no se vincula
+    pg.evaluate("window.__escribe = false")
+    pg.click('[data-sync="open"]')
+    pg.wait_for_function("$('toast').textContent.includes('no escribir')", timeout=5000)
+    comprobar(pg.evaluate("syncState") == "none", "si no se puede escribir en el archivo, se avisa y no se vincula")
+    # Una copia de seguridad guardada en Drive sirve como archivo de sincronización
+    B_payload = _json.loads(sh["text"])
+    archivo["txt"] = _json.dumps(B_payload); archivo["m"] = 2000
+    pg.evaluate("window.__escribe = true")
+    pg.click('[data-sync="open"]')
+    pg.wait_for_function("syncState === 'ok' && !syncBusy && !syncErr && syncSeen > 2000", timeout=10000)
+    comprobar(pg.evaluate("window.__opts") == {"multiple": False}, "en Android el selector no filtra por tipo (los .json de Drive salían en gris)")
+    comprobar(pg.evaluate("[...Lib.games.values()].some(r => r.title === 'Siciliana del móvil')") and "Siciliana del móvil" in archivo["txt"],
+              "una copia de seguridad guardada en Drive sirve como archivo de sincronización: se combina y se escribe en ella")
+    comprobar(not errores, "sin errores de JavaScript" + (": " + "; ".join(errores) if errores else ""))
+    ctx.close()
 
 
 def prueba_tu_semana(browser):
@@ -3663,7 +3876,7 @@ def main():
     with sync_playwright() as p:
         # WebGL por software (SwiftShader) para poder probar el tablero 3D sin tarjeta gráfica
         browser = p.chromium.launch(args=["--enable-unsafe-swiftshader"])
-        for prueba in (prueba_tablero_y_partidas, prueba_editor, prueba_biblioteca, prueba_ayuda_y_movil, prueba_v11, prueba_v12, prueba_v13, prueba_v14, prueba_cursos, prueba_versiones, prueba_guardar_al_salir, prueba_v1591_correcciones, prueba_versiones_partida, prueba_origen_evaluacion, prueba_recorrido_guiado, prueba_descriptiva, prueba_rutas, prueba_inyeccion_pgn, prueba_siguiente_paso, prueba_motivos, prueba_v153_distribucion, prueba_estructuras, prueba_memoria_entrenador, prueba_v157_actividad_y_ajustes, prueba_sin_ia, prueba_cdn_caida, prueba_sin_conexion_primera_vez, prueba_cambio_de_motor, prueba_v159_herramientas, prueba_motor_ayuda, prueba_entrenamiento_19, prueba_dia_a_dia, prueba_cpu_adaptativa, prueba_ayuda_contra_cpu, prueba_mis_repertorios, prueba_sorpresas_y_planes, prueba_tactil_y_tema, prueba_rival_humano, prueba_rival_explorador_y_piensa, prueba_reloj_dos_jugadores_y_ventaja, prueba_filtros_avanzados, prueba_importar_curso, prueba_marcadores_y_velocidad, prueba_habla_con_tus_piezas, prueba_paquetes_de_problemas, prueba_sincronizacion, prueba_tu_semana, prueba_geometria_y_ciegas, prueba_salir_del_entrenamiento, prueba_salir_movil, prueba_pantalla_completa, prueba_traer_partidas, prueba_que_hago_ahora, prueba_contrarreloj, prueba_colores_jugadas, prueba_ayudas_profesor, prueba_buscador, prueba_aperturas_explicadas, prueba_entrenador, prueba_velocidad_y_ordenes, prueba_tablero3d, prueba_lee_el_tablero, prueba_fiabilidad, prueba_stockfish19, prueba_sin_conexion):
+        for prueba in (prueba_tablero_y_partidas, prueba_editor, prueba_biblioteca, prueba_ayuda_y_movil, prueba_v11, prueba_v12, prueba_v13, prueba_v14, prueba_cursos, prueba_versiones, prueba_guardar_al_salir, prueba_v1591_correcciones, prueba_versiones_partida, prueba_origen_evaluacion, prueba_recorrido_guiado, prueba_descriptiva, prueba_rutas, prueba_inyeccion_pgn, prueba_siguiente_paso, prueba_motivos, prueba_v153_distribucion, prueba_estructuras, prueba_memoria_entrenador, prueba_v157_actividad_y_ajustes, prueba_sin_ia, prueba_cdn_caida, prueba_sin_conexion_primera_vez, prueba_cambio_de_motor, prueba_v159_herramientas, prueba_motor_ayuda, prueba_entrenamiento_19, prueba_dia_a_dia, prueba_cpu_adaptativa, prueba_ayuda_contra_cpu, prueba_mis_repertorios, prueba_sorpresas_y_planes, prueba_tactil_y_tema, prueba_rival_humano, prueba_maia, prueba_rival_explorador_y_piensa, prueba_reloj_dos_jugadores_y_ventaja, prueba_filtros_avanzados, prueba_importar_curso, prueba_marcadores_y_velocidad, prueba_habla_con_tus_piezas, prueba_paquetes_de_problemas, prueba_sincronizacion, prueba_sincronizacion_android, prueba_tu_semana, prueba_geometria_y_ciegas, prueba_salir_del_entrenamiento, prueba_salir_movil, prueba_pantalla_completa, prueba_traer_partidas, prueba_que_hago_ahora, prueba_contrarreloj, prueba_colores_jugadas, prueba_ayudas_profesor, prueba_buscador, prueba_aperturas_explicadas, prueba_entrenador, prueba_velocidad_y_ordenes, prueba_tablero3d, prueba_lee_el_tablero, prueba_fiabilidad, prueba_stockfish19, prueba_sin_conexion):
             # Límite por prueba: si algo se queda esperando para siempre (una promesa que no se resuelve, un
             # navegador bloqueado), se detiene todo en minutos diciendo qué prueba fue, en vez de colgar la CI horas
             t0 = time.time()

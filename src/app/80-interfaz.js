@@ -323,6 +323,7 @@ $("themeSelect").onchange = e => { settings.theme = e.target.value; saveSettings
 $("soundToggle").onclick = () => { settings.sound = !settings.sound; saveSettings(); $("soundToggle").textContent = settings.sound ? "🔊" : "🔇"; if (settings.sound) Sound.play("move"); };
 $("cpuLevel").onchange = e => { settings.cpuLevel = parseCpuLevel(e.target.value); saveSettings(); cpuDialogSync(); };
 $("cpuOpponent").onchange = () => cpuDialogSync();
+$("cpuHumanEngine").onchange = () => renderMaiaStatus();
 function renderAdaptiveInfo() {
   const el = $("cpuAdaptiveInfo"), v = $("cpuLevel").value, elo = humanElo(v);
   el.hidden = v !== "a" && !elo;
@@ -648,6 +649,11 @@ $("libBackup").onclick = async () => {
   download(`ajedrezbase_copia_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data), "application/json");
 };
 $("libRestore").onclick = () => $("jsonFileInput").click();
+$("libShare").onclick = backupShare;
+$("libShare").hidden = !canShareBackup();
+// En Android el selector filtra por tipo y los .json de Drive suelen venir como «binarios» (en gris): ahí no se filtra
+if (IS_ANDROID) $("jsonFileInput").removeAttribute("accept");
+else $("jsonFileInput").accept = ".json,.txt,application/json,text/plain";
 $("jsonFileInput").onchange = async e => {
   const f = e.target.files[0];
   e.target.value = "";

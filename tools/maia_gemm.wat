@@ -1,0 +1,80 @@
+;; Producto de matrices con SIMD de WebAssembly para Maia-2 (src/maia.js lo lleva ya compilado, en base64).
+;;   C[M×N] = A[M×K] · B[N×K]ᵀ      (float32, por filas; K múltiplo de 4; direcciones en bytes)
+;; Calcula bloques de 2 filas de A por 4 filas de B (8 acumuladores de 4 carriles). Si sobra una fila de A
+;; o menos de 4 de B, repite la última y sólo guarda lo que corresponde.
+;; Para regenerar el binario: npx wabt (wat2wasm --enable-simd) y pegar el resultado en base64 en src/maia.js
+;; (tools/maia_pesos.py no lo necesita; las pruebas comparan este cálculo con el de JavaScript puro).
+(module
+  (memory (export "mem") 1)
+  (func $hsum (param $v v128) (result f32)
+    (f32.add
+      (f32.add (f32x4.extract_lane 0 (local.get $v)) (f32x4.extract_lane 1 (local.get $v)))
+      (f32.add (f32x4.extract_lane 2 (local.get $v)) (f32x4.extract_lane 3 (local.get $v)))))
+  (func (export "gemm") (param $a i32) (param $b i32) (param $c i32) (param $M i32) (param $N i32) (param $K i32)
+    (local $ka i32) (local $m i32) (local $n i32) (local $k i32)
+    (local $two i32) (local $cols i32)
+    (local $a0 i32) (local $a1 i32) (local $b0 i32) (local $b1 i32) (local $b2 i32) (local $b3 i32)
+    (local $x0 v128) (local $x1 v128) (local $y v128)
+    (local $c00 v128) (local $c01 v128) (local $c02 v128) (local $c03 v128)
+    (local $c10 v128) (local $c11 v128) (local $c12 v128) (local $c13 v128)
+    (local $o0 i32) (local $o1 i32)
+    (local.set $ka (i32.shl (local.get $K) (i32.const 2)))
+    (local.set $m (i32.const 0))
+    (block $mend
+      (loop $mloop
+        (br_if $mend (i32.ge_u (local.get $m) (local.get $M)))
+        (local.set $two (i32.lt_u (i32.add (local.get $m) (i32.const 1)) (local.get $M)))
+        (local.set $a0 (i32.add (local.get $a) (i32.mul (local.get $m) (local.get $ka))))
+        (local.set $a1 (select (i32.add (local.get $a0) (local.get $ka)) (local.get $a0) (local.get $two)))
+        (local.set $n (i32.const 0))
+        (block $nend
+          (loop $nloop
+            (br_if $nend (i32.ge_u (local.get $n) (local.get $N)))
+            (local.set $cols (select (i32.const 4) (i32.const 1) (i32.le_u (i32.add (local.get $n) (i32.const 4)) (local.get $N))))
+            (local.set $b0 (i32.add (local.get $b) (i32.mul (local.get $n) (local.get $ka))))
+            (local.set $b1 (select (i32.add (local.get $b0) (local.get $ka)) (local.get $b0) (i32.eq (local.get $cols) (i32.const 4))))
+            (local.set $b2 (select (i32.add (local.get $b1) (local.get $ka)) (local.get $b0) (i32.eq (local.get $cols) (i32.const 4))))
+            (local.set $b3 (select (i32.add (local.get $b2) (local.get $ka)) (local.get $b0) (i32.eq (local.get $cols) (i32.const 4))))
+            (local.set $c00 (v128.const i32x4 0 0 0 0)) (local.set $c01 (v128.const i32x4 0 0 0 0))
+            (local.set $c02 (v128.const i32x4 0 0 0 0)) (local.set $c03 (v128.const i32x4 0 0 0 0))
+            (local.set $c10 (v128.const i32x4 0 0 0 0)) (local.set $c11 (v128.const i32x4 0 0 0 0))
+            (local.set $c12 (v128.const i32x4 0 0 0 0)) (local.set $c13 (v128.const i32x4 0 0 0 0))
+            (local.set $k (i32.const 0))
+            (block $kend
+              (loop $kloop
+                (br_if $kend (i32.ge_u (local.get $k) (local.get $ka)))
+                (local.set $x0 (v128.load (i32.add (local.get $a0) (local.get $k))))
+                (local.set $x1 (v128.load (i32.add (local.get $a1) (local.get $k))))
+                (local.set $y (v128.load (i32.add (local.get $b0) (local.get $k))))
+                (local.set $c00 (f32x4.add (local.get $c00) (f32x4.mul (local.get $x0) (local.get $y))))
+                (local.set $c10 (f32x4.add (local.get $c10) (f32x4.mul (local.get $x1) (local.get $y))))
+                (local.set $y (v128.load (i32.add (local.get $b1) (local.get $k))))
+                (local.set $c01 (f32x4.add (local.get $c01) (f32x4.mul (local.get $x0) (local.get $y))))
+                (local.set $c11 (f32x4.add (local.get $c11) (f32x4.mul (local.get $x1) (local.get $y))))
+                (local.set $y (v128.load (i32.add (local.get $b2) (local.get $k))))
+                (local.set $c02 (f32x4.add (local.get $c02) (f32x4.mul (local.get $x0) (local.get $y))))
+                (local.set $c12 (f32x4.add (local.get $c12) (f32x4.mul (local.get $x1) (local.get $y))))
+                (local.set $y (v128.load (i32.add (local.get $b3) (local.get $k))))
+                (local.set $c03 (f32x4.add (local.get $c03) (f32x4.mul (local.get $x0) (local.get $y))))
+                (local.set $c13 (f32x4.add (local.get $c13) (f32x4.mul (local.get $x1) (local.get $y))))
+                (local.set $k (i32.add (local.get $k) (i32.const 16)))
+                (br $kloop)))
+            ;; guardar: fila m (y m+1 si la hay), columnas n… (4 o 1)
+            (local.set $o0 (i32.add (local.get $c) (i32.shl (i32.add (i32.mul (local.get $m) (local.get $N)) (local.get $n)) (i32.const 2))))
+            (local.set $o1 (i32.add (local.get $o0) (i32.shl (local.get $N) (i32.const 2))))
+            (f32.store (local.get $o0) (call $hsum (local.get $c00)))
+            (if (local.get $two) (then (f32.store (local.get $o1) (call $hsum (local.get $c10)))))
+            (if (i32.eq (local.get $cols) (i32.const 4))
+              (then
+                (f32.store offset=4 (local.get $o0) (call $hsum (local.get $c01)))
+                (f32.store offset=8 (local.get $o0) (call $hsum (local.get $c02)))
+                (f32.store offset=12 (local.get $o0) (call $hsum (local.get $c03)))
+                (if (local.get $two)
+                  (then
+                    (f32.store offset=4 (local.get $o1) (call $hsum (local.get $c11)))
+                    (f32.store offset=8 (local.get $o1) (call $hsum (local.get $c12)))
+                    (f32.store offset=12 (local.get $o1) (call $hsum (local.get $c13)))))))
+            (local.set $n (i32.add (local.get $n) (local.get $cols)))
+            (br $nloop)))
+        (local.set $m (i32.add (local.get $m) (select (i32.const 2) (i32.const 1) (local.get $two))))
+        (br $mloop)))))

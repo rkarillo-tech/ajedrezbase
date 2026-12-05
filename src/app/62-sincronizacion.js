@@ -10,7 +10,14 @@
 var syncState = "none";          // var: LS.set y DB lo consultan antes de que se ejecute este archivo
 var syncTimer = null;
 let syncHandle = null, syncSeen = 0, syncBusy = false, syncAgain = false, syncDirty = false, syncErr = "", syncLast = 0;
-const SYNC_OK = typeof window.showSaveFilePicker === "function" && typeof window.showOpenFilePicker === "function";
+/* 1.70: cada pieza se mira por separado. Para vincular basta con poder abrir un archivo y escribir en él; crear uno
+   nuevo es opcional (si falta, se usa uno que ya exista: el de otro dispositivo o una copia de seguridad guardada en Drive).
+   En Android, el selector del sistema filtra por tipo y los .json de Drive o Descargas suelen venir como «binarios»
+   (salían en gris, sin poder elegirlos): ahí no se filtra y se comprueba lo que hay dentro al abrirlo. */
+const IS_ANDROID = /Android/i.test(navigator.userAgent || "");
+const SYNC_OPEN = typeof window.showOpenFilePicker === "function", SYNC_SAVE = typeof window.showSaveFilePicker === "function";
+const SYNC_WRITE = typeof FileSystemFileHandle === "undefined" || typeof FileSystemFileHandle.prototype.createWritable === "function";
+const SYNC_OK = SYNC_OPEN && SYNC_WRITE;
 const SYNC_TYPES = [{ description: "Archivo de sincronización de AjedrezBase", accept: { "application/json": [".json"] } }];
 const SYNC_TOMB_KEY = "ajedrezSyncBorrados";
 const SYNC_DEVICE_SETTINGS = ["token", "engine", "boardSize", "welcomed", "board3d", "board3dLook", "board3dColors", "board3dLight", "board3dGloss"];   // propios de cada dispositivo: no viajan
@@ -345,8 +352,9 @@ async function syncLinkNew() {
 }
 async function syncLinkOpen() {
   let h;
-  try { [h] = await window.showOpenFilePicker({ types: SYNC_TYPES, multiple: false }); }
+  try { [h] = await window.showOpenFilePicker(IS_ANDROID ? { multiple: false } : { types: SYNC_TYPES, multiple: false }); }
   catch (e) { if (e.name !== "AbortError") toast("No se pudo abrir el archivo: " + e.message, 5000); return; }
+  if (typeof h.createWritable !== "function") { toast("Este navegador deja abrir el archivo pero no escribir en él: pasa tus datos con «📤 Enviar copia» y «⬆ Restaurar copia».", 6000); return; }
   let perm = "denied";
   try { perm = await h.requestPermission({ mode: "readwrite" }); } catch {}
   if (perm !== "granted") { toast("Sin permiso de escritura no se puede vincular el archivo.", 4500); return; }
@@ -373,11 +381,12 @@ function renderSync() {
   const name = syncHandle ? esc(syncHandle.name) : "";
   let txt, html, ico = "", tip = "";
   if (syncState === "unsupported") {
-    txt = "Este navegador no puede vincular un archivo (sí pueden Chrome y Edge, en ordenador y en Android). Aquí puedes pasar tus datos a mano con <b>⬇ Copia de seguridad</b> y <b>⬆ Restaurar copia</b>, en la pestaña Biblioteca: la copia lleva también el progreso y los ajustes, y al restaurarla se combina con lo que ya tengas.";
-    html = "";
+    const share = canShareBackup();
+    txt = `Este navegador no deja vincular un archivo: eso funciona en <b>Chrome y Edge para ordenador</b>; en Android, sólo en algunas versiones recientes de Chrome (Edge, Firefox y Samsung Internet para Android no lo permiten). Aquí puedes pasar tus datos a mano: ${share ? "<b>📤 Enviar copia</b> la manda a Google Drive (o al correo, a WhatsApp…)" : "<b>⬇ Guardar copia</b> la deja en Descargas (súbela a Google Drive)"} y, en el otro dispositivo, <b>⬆ Restaurar copia</b> la abre desde ahí y la combina con lo que ya tenga. La copia lleva partidas, marcadores, progreso y ajustes.`;
+    html = (share ? '<button class="sm-btn primary" data-sync="share">📤 Enviar copia</button>' : "") + '<button class="sm-btn" data-sync="backup">⬇ Guardar copia</button><button class="sm-btn" data-sync="restore">⬆ Restaurar copia</button>';
   } else if (syncState === "none") {
-    txt = "⚪ Sin archivo vinculado: tus datos sólo están en este navegador.";
-    html = '<button class="sm-btn primary" data-sync="new">🔗 Crear archivo nuevo</button><button class="sm-btn" data-sync="open">📂 Usar un archivo que ya existe</button>';
+    txt = "⚪ Sin archivo vinculado: tus datos sólo están en este navegador." + (SYNC_SAVE ? "" : " Este navegador no deja crear el archivo: elige el de otro dispositivo o una copia de seguridad que hayas guardado en Drive (⬇ Guardar copia).");
+    html = (SYNC_SAVE ? '<button class="sm-btn primary" data-sync="new">🔗 Crear archivo nuevo</button>' : "") + '<button class="sm-btn" data-sync="open">📂 Usar un archivo que ya existe</button>';
   } else if (syncState === "perm") {
     txt = `🟡 El navegador necesita que vuelvas a autorizar «${name}».`;
     html = '<button class="sm-btn primary" data-sync="reconnect">Reconectar</button><button class="sm-btn" data-sync="unlink">Desvincular</button>';
@@ -401,11 +410,37 @@ function renderSync() {
 $("syncBtns").onclick = e => {
   const b = e.target.closest("[data-sync]");
   if (!b) return;
-  ({ new: syncLinkNew, open: syncLinkOpen, reconnect: syncReconnect, unlink: syncUnlink, now: () => syncNow({ force: true }) })[b.dataset.sync]();
+  ({ new: syncLinkNew, open: syncLinkOpen, reconnect: syncReconnect, unlink: syncUnlink, now: () => syncNow({ force: true }),
+     share: backupShare, backup: () => $("libBackup").click(), restore: () => $("libRestore").click() })[b.dataset.sync]();
 };
 $("syncChip").onclick = () => { if (syncState === "perm") syncReconnect(); else syncNow({ force: true }); };
 document.addEventListener("visibilitychange", () => { if (document.hidden) { if (syncTimer) syncNow(); } else syncCheck(); });
 setInterval(() => { if (!document.hidden) syncCheck(); }, 60000);
+
+/* 📤 Enviar la copia con el menú «Compartir» del sistema (Android, iPhone): a Drive, al correo… Chrome sólo deja
+   compartir algunos tipos de archivo y .json no siempre está entre ellos: entonces va como .txt (se restaura igual). */
+const backupName = ext => `ajedrezbase_copia_${new Date().toISOString().slice(0, 10)}.${ext}`;
+function backupShareFile(text) {
+  if (!navigator.share || typeof navigator.canShare !== "function" || typeof File !== "function") return null;
+  for (const [ext, type] of [["json", "application/json"], ["txt", "text/plain"]]) {
+    try { const f = new File([text], backupName(ext), { type }); if (navigator.canShare({ files: [f] })) return f; } catch {}
+  }
+  return null;
+}
+const canShareBackup = () => matchMedia("(pointer: coarse)").matches && !!backupShareFile("{}");
+async function backupShare() {
+  await syncEnsureUids();
+  const f = backupShareFile(JSON.stringify(syncPayload()));
+  if (!f) { $("libBackup").click(); return; }
+  try {
+    await navigator.share({ files: [f], title: "Copia de AjedrezBase" });
+    toast("📤 Copia enviada. En el otro dispositivo, ábrela con «⬆ Restaurar copia» y se combinará con lo que tenga.", 5000);
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    toast(`No se pudo compartir la copia (${(e && e.message) || e}): se descarga en su lugar.`, 5000);
+    $("libBackup").click();
+  }
+}
 
 async function initSync() {
   try { await syncEnsureUids(); } catch (e) { console.warn("Sincronización: identificadores:", e); }

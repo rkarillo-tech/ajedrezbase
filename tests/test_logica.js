@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Pruebas de la lógica de la aplicación sin navegador: repetición espaciada, nivel de problemas, temas flojos,
-   actividad y racha, «Tu semana», filtros avanzados, estadísticas, informe de la partida y sincronización.
+   actividad y racha, «Tu semana», filtros avanzados, estadísticas, informe de la partida, sincronización y rival con Maia-2.
    Carga el código real de src/app/ con un DOM simulado (tests/entorno_app.js), así que tarda unos segundos
    en lugar de los minutos de tests/test_app.py. Uso: node tests/test_logica.js */
 "use strict";
@@ -578,6 +578,16 @@ seccion("🎲 Probabilidades de victoria, tablas y derrota (1.67)", () => {
   comprobar(r.estimada.startsWith("≈ 50 % de los puntos para las blancas (estimado)"), "sin probabilidades del motor, una estimación que dice que lo es");
   comprobar(r.comentario.includes("Las opciones de ganar de las blancas bajan del 91 % al 0 %."), "el comentario de un error dice cuánto bajan las opciones de ganar");
   comprobar(!r.comentario2.includes("opciones de ganar") && r.poco === "", "sin probabilidades del motor (o si apenas cambian) no se dice nada");
+});
+
+seccion("Rival humano con Maia-2 (1.70): imprecisión según el Elo y valoración para las tablas", () => {
+  const t = (elo, side) => Math.round(A.maiaTemp(elo, side) * 100) / 100;
+  comprobar(t(1500, 1) === 1 && t(1100, 1) === 1 && t(2000, -1) === 1, "entre 1100 y 2000 (lo que distingue Maia-2) se usan sus probabilidades tal cual");
+  comprobar(t(800, 1) === 1.3 && t(1000, 1) === 1.1, "por debajo de 1100, más imprecisa (800 → 1,3)");
+  comprobar(t(2200, 1) === 0.8 && t(2600, 1) === 0.7, "por encima de 2000, más precisa (2200 → 0,8), con un límite (0,7)");
+  comprobar(A.maiaEval(0.5, 1).cp === 0 && A.maiaEval(0.75, 1).cp === 298 && A.maiaEval(0.75, -1).cp === -298,
+    "la puntuación esperada del bando que juega pasa a centipeones desde las blancas (75 % → ±298)");
+  comprobar(A.maiaEval(1, 1).cp === A.maiaEval(0.99, 1).cp && A.maiaEval(0, -1).cp === A.maiaEval(0.01, -1).cp, "sin infinitos en los extremos");
 });
 
 if (fallos.length) { console.log(`\n${fallos.length} prueba(s) fallida(s)`); process.exit(1); }

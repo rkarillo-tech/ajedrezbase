@@ -306,7 +306,9 @@ function humanThinkMs() {
   return Math.max(250, Math.min(8000, (left / 35 + Clock.inc * 0.6) * (0.5 + Math.random())));
 }
 async function humanCpuMove(node) {
-  const elo = ui.cpu.human, P = humanParams(elo), t0 = Date.now(), wait = humanThinkMs();
+  const elo = ui.cpu.human, maia = ui.cpu.maia && MaiaRival.ready, t0 = Date.now(), wait = humanThinkMs();
+  // Maia-2 no se entrenó con las 10 primeras jugadas de cada partida: ahí sigue la «teoría» de su nivel al menos hasta entonces
+  const P = maia ? Object.assign(humanParams(elo), { bookPlies: Math.max(10, humanParams(elo).bookPlies) }) : humanParams(elo);
   const done = u => {
     const play = () => {
       ui.cpu.thinking = false;
@@ -320,6 +322,11 @@ async function humanCpuMove(node) {
   try { u = await humanOpeningMove(node, elo, P); } catch {}
   if (u) { done(u); return; }
   if (cur() !== node || !ui.cpu.on || ui.cpu.over) { ui.cpu.thinking = false; render(); return; }
+  if (maia) {
+    try { u = await maiaCpuMove(node, elo); } catch { u = null; }
+    if (cur() !== node || !ui.cpu.on || ui.cpu.over) { ui.cpu.thinking = false; render(); return; }
+    if (u) { done(u); return; }   // si la red falla, juega con Stockfish y reglas
+  }
   const strong = Engine.kind === "stockfish";
   const job = await Engine.analyse(node, { purpose: "cpu", movetime: Math.min(900, Math.max(200, wait * 0.6)), multipv: strong ? 5 : 1, skill: strong ? 20 : ui.cpu.level });
   if (!job || !job.best) { ui.cpu.thinking = false; if (!job && cpuRetryLater(node)) return; render(); return; }
@@ -364,7 +371,7 @@ function adaptiveSummary() {
     <div style="margin-top:4px;height:42px;display:flex;align-items:flex-end" aria-label="Evolución del nivel">${bars}</div>`;
 }
 function cpuName() { return ui.cpu.two ? "" : ui.cpu.human ? `Rival humano ~${ui.cpu.human}` : `CPU ${cpuLevelName(ui.cpu.level)} (${CPU_STYLES[ui.cpu.style].replace(/^\S+ /, "").toLowerCase()})`; }
-const cpuStyleText = () => (ui.cpu.human ? "👤 juega como una persona" : CPU_STYLES[ui.cpu.style]);
+const cpuStyleText = () => (ui.cpu.human ? `👤 juega como una persona · ${ui.cpu.maia ? maiaShort() : "🎲 Stockfish y reglas"}` : CPU_STYLES[ui.cpu.style]);
 const ODDS_TEXT = { p: "sin el peón de f", n: "sin un caballo", r: "sin una torre", q: "sin la dama" };
 /* Posición inicial con ventaja de material: quita la pieza al bando que da la ventaja */
 function oddsFen(odds, user) {
@@ -387,10 +394,12 @@ function cpuDialogSync() {
   $("cpuFlipWrap").hidden = !two;
   $("cpuLevel").disabled = two;
   $("cpuStyle").disabled = two || !!humanElo($("cpuLevel").value);
+  $("cpuHumanWrap").hidden = two || !humanElo($("cpuLevel").value);
   $("cpuColorLabel").textContent = two ? "Abajo en el tablero" : "Juegas con";
   $("cpuStartBtn").textContent = two ? "▶ Empezar la partida" : "▶ Empezar a jugar";
   $("cpuNote").textContent = two ? "Dos personas juegan por turnos en este dispositivo, con reloj si queréis. Sin reloj se puede deshacer la última jugada." : "Mientras juegas, el motor y la evaluación se ocultan. Con reloj no se pueden deshacer jugadas, y si se te acaba el tiempo pierdes (salvo que el rival no tenga material para dar mate).";
   if (two) $("cpuAdaptiveInfo").hidden = true; else renderAdaptiveInfo();
+  renderMaiaStatus();
 }
 function cpuThinkMs() {
   const level = ui.cpu.level, base = 250 + level * 70;
@@ -489,6 +498,7 @@ function openCpuDialog(blind) {
   if ($("cpuLevel").selectedIndex < 0) $("cpuLevel").value = "8";
   renderAdaptiveInfo();
   $("cpuStyle").value = settings.cpuStyle in CPU_STYLES ? settings.cpuStyle : "balanced";
+  $("cpuHumanEngine").value = settings.humanEngine === "rules" ? "rules" : "maia";
   $("cpuClock").value = settings.cpuClock;
   if ($("cpuClock").selectedIndex < 0) $("cpuClock").value = "";
   $("cpuColor").value = settings.cpuColor;
@@ -508,8 +518,11 @@ function startCpuGame(opts = {}) {
   routeEvent("cpu-start");
   Object.assign(settings, { cpuLevel: parseCpuLevel($("cpuLevel").value), cpuStyle: $("cpuStyle").value, cpuClock: $("cpuClock").value, cpuColor: $("cpuColor").value, cpuFrom: $("cpuFrom").value, cpuOpponent: $("cpuOpponent").value, cpuOdds: $("cpuOdds").value, cpuAutoFlip: $("cpuAutoFlip").checked });
   settings.cpuCoach = $("cpuCoachChk").checked;
-  saveSettings();
   const two = settings.cpuOpponent === "two";
+  if (!two && humanElo(settings.cpuLevel)) settings.humanEngine = $("cpuHumanEngine").value === "rules" ? "rules" : "maia";
+  saveSettings();
+  let useMaia = !two && !!humanElo(settings.cpuLevel) && settings.humanEngine === "maia";
+  if (useMaia && !MaiaRival.ready && !MaiaRival.busy && !maiaStored() && !maiaAskDownload()) useMaia = false;
   const c = settings.cpuColor;
   const user = opts.color || (c === "r" ? (Math.random() < 0.5 ? 1 : -1) : c === "board" ? (ui.flipped ? -1 : 1) : +c);
   const odds = two || settings.cpuFrom !== "new" ? "" : settings.cpuOdds;
@@ -524,7 +537,7 @@ function startCpuGame(opts = {}) {
   ui.flipped = user === -1;
   const tc = parseTc(settings.cpuClock);
   const adaptive = settings.cpuLevel === "a", human = humanElo(settings.cpuLevel);
-  Object.assign(ui.cpu, { on: true, side: -user, thinking: false, over: false, helped: 0, helpKeys: new Set(), coach: null, coachArrow: null, checking: false, two, odds, autoFlip: two && settings.cpuAutoFlip, adaptive: adaptive && !two, human: two ? 0 : human, level: adaptive ? Math.round(adaptiveState().a) : human ? Math.max(0, Math.min(20, Math.round((human - 700) / 75))) : settings.cpuLevel, style: settings.cpuStyle, tc: settings.cpuClock, prevLive: settings.live, startNode: cur(), lastEval: null, blind: $("cpuBlind").checked });
+  Object.assign(ui.cpu, { on: true, side: -user, thinking: false, over: false, helped: 0, helpKeys: new Set(), coach: null, coachArrow: null, checking: false, two, odds, autoFlip: two && settings.cpuAutoFlip, adaptive: adaptive && !two, human: two ? 0 : human, maia: useMaia && !!human, maiaShown: "", level: adaptive ? Math.round(adaptiveState().a) : human ? Math.max(0, Math.min(20, Math.round((human - 700) / 75))) : settings.cpuLevel, style: settings.cpuStyle, tc: settings.cpuClock, prevLive: settings.live, startNode: cur(), lastEval: null, blind: $("cpuBlind").checked });
   settings.live = false;
   if (!game.root.children.length && game.headers.Event === "Estudio") {
     const d = new Date();
@@ -539,6 +552,7 @@ function startCpuGame(opts = {}) {
   if (tc) clockStart(tc); else { clockStop(); Clock.shown = false; renderClocks(); }
   if (two) toast(`👥 Partida entre dos jugadores${tc ? `, ${settings.cpuClock}` : ""}. Empiezan las ${cur().state.t === 1 ? "blancas" : "negras"}.`, 3500);
   else toast(`Juegas con ${user === 1 ? "blancas" : "negras"} contra ${ui.cpu.human ? `un rival humano de unos ${ui.cpu.human} de Elo` : `la CPU (${cpuLevelName(ui.cpu.level)}, ${CPU_STYLES[ui.cpu.style]}`}${tc ? `, ${settings.cpuClock}` : ""}${ui.cpu.human ? "" : ")"}.`, 3500);
+  if (ui.cpu.maia) maiaPrepare();
   render();
   cpuPanel();
   maybeCpuMove();
@@ -696,6 +710,7 @@ function cpuAction(a) {
     const prev = -ui.cpu.side;
     $("cpuOpponent").value = ui.cpu.two ? "two" : "cpu"; $("cpuOdds").value = ui.cpu.odds || ""; $("cpuAutoFlip").checked = !!ui.cpu.autoFlip || !ui.cpu.two;
     $("cpuLevel").value = ui.cpu.adaptive ? "a" : ui.cpu.human ? "h" + ui.cpu.human : String(ui.cpu.level); $("cpuStyle").value = ui.cpu.style; $("cpuClock").value = ui.cpu.tc || ""; $("cpuFrom").value = "new"; $("cpuBlind").checked = ui.cpu.blind;
+    if (ui.cpu.human) $("cpuHumanEngine").value = ui.cpu.maia ? "maia" : "rules";
     startCpuGame({ color: -prev });
   }
 }

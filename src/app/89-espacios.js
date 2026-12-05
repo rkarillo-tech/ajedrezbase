@@ -32,7 +32,7 @@ function servicesState() {
   const sync = typeof syncState !== "undefined" ? syncState : "none";
   if (sync === "ok") ok("🔄", "Sincronización", "Vinculada a un archivo: tus partidas y tu progreso viajan entre dispositivos.", ["datos", "Ver"]);
   else if (sync === "perm") warn("🔄", "Sincronización", "Hace falta volver a dar permiso al archivo vinculado.", ["datos", "Dar permiso"]);
-  else if (sync === "unsupported") off("🔄", "Sincronización", "Este navegador no permite vincular un archivo (usa Chrome o Edge en el ordenador).", null);
+  else if (sync === "unsupported") off("🔄", "Sincronización", "Este navegador no permite vincular un archivo (sí Chrome o Edge en el ordenador): pasa tus datos con una copia de seguridad.", ["datos", "Ver cómo"]);
   else off("🔄", "Sincronización", "No vinculada (opcional).", ["datos", "Vincular"]);
   // Tablero 3D y sin conexión
   if (settings.board3d) (B3.ready ? ok : warn)("🧊", "Tablero 3D", B3.ready ? "Cargado." : online ? "Cargando…" : "Sin conexión no se puede descargar la primera vez.", null);

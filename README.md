@@ -32,7 +32,7 @@ aperturas, finales, biblioteca con marcadores y repaso con repetición espaciada
 | **Biblioteca** | Guardas sólo lo que te interesa: ⭐ favoritas, etiquetas, buscador y **filtros avanzados** (Elo, años, ritmo, resultado, tu color y apertura, con resumen de resultados; también en los `.pgn` abiertos), borrado individual, exportar y copias de seguridad; 🕘 versiones de cada partida (el original nunca se pierde) y guardar como copia |
 | **Marcadores** | 📌 Marca jugadas como favorita, idea, táctica, error típico, plan… con una nota; las de la partida abierta aparecen debajo de la lista de jugadas y todas en la biblioteca, para volver a ellas con un clic |
 | **Cursos** | 📥 Añade tus propios cursos desde un `.pgn` (ver [`cursos-extra/`](cursos-extra/)). Más de 125 lecciones en español comentadas paso a paso: aperturas (y cómo estudiarlas), **🤔 ¿Qué hago ahora?** (25 situaciones para aprender a decidir si toca comer, cambiar, defender, retroceder, atacar o avanzar, y por qué), planes de apertura (encuentra tú el plan), 8 repertorios para entrenar (con repasos espaciados), táctica (con ejercicios), patrones de mate y ataque al rey, estrategia, finales, geometría del tablero (Réti, caballo contra peón, casillas conjugadas), partidas magistrales y trampas y miniaturas, con flechas, variantes y práctica; también se pueden descargar en PGN |
-| **Jugar contra la CPU** | También 👥 **dos jugadores** en el mismo dispositivo (con reloj y tablero que gira) y **ventaja de material** (la CPU o tú sin una pieza). 8 niveles más uno 🎯 adaptativo que se ajusta a tus resultados, 👤 **rival humano** de ~800 a ~2200 de Elo (juega como una persona: aperturas de su nivel y errores humanos), 5 estilos (equilibrado, ⚔ agresivo, 🏰 posicional, 🛡 defensivo, 🎲 humano), reloj de 1+0 a 30+0 con incremento, rendirse, tablas, deshacer sin reloj y revancha; también a ciegas. Al acabar, 📋 informe del entrenador con tus errores más caros para practicarlos |
+| **Jugar contra la CPU** | También 👥 **dos jugadores** en el mismo dispositivo (con reloj y tablero que gira) y **ventaja de material** (la CPU o tú sin una pieza). 8 niveles más uno 🎯 adaptativo que se ajusta a tus resultados, 👤 **rival humano** de ~800 a ~2200 de Elo (juega como una persona: aperturas de su nivel y errores humanos, con 🧠 **Maia-2**, una red neuronal entrenada con partidas reales de Lichess, o con Stockfish y reglas), 5 estilos (equilibrado, ⚔ agresivo, 🏰 posicional, 🛡 defensivo, 🎲 humano), reloj de 1+0 a 30+0 con incremento, rendirse, tablas, deshacer sin reloj y revancha; también a ciegas. Al acabar, 📋 informe del entrenador con tus errores más caros para practicarlos |
 | **Problemas de táctica** | 📦 Más 7.500 problemas en cinco paquetes descargables por nivel (de la base de Lichess), que se guardan en el navegador. Banco de problemas generados y comprobados con Stockfish, por temas (mates, horquilla, clavada, descubierta, sacrificio, final…) y dificultad, con repaso espaciado y nivel aproximado tipo Elo |
 | **Adivina la jugada** | Reproduce una partida clásica o tuya acertando las jugadas de un bando: el motor puntúa cada intento de 0 a 5 y comparas tu puntuación con la del jugador |
 | **A ciegas y visualización** | Piezas ocultas (`B`) para jugar a ciegas, «sigue la línea» de memoria (2 a 8 medias jugadas), color de las casillas, encuentra la casilla en 30 s con récord, 🐴 ruta del caballo (también esquivando un alfil), 🔁 rebotes del alfil y 🧩 problemas a ciegas (ves la posición unos segundos y la resuelves de memoria) |
@@ -109,7 +109,7 @@ archivo en una vista previa). Usa la versión web o abre el archivo directamente
 Puedes usarlo, copiarlo, modificarlo y distribuirlo libremente, manteniendo el aviso de autoría.
 Componentes y servicios de terceros: ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Stockfish (GPL v3) **no** forma parte de este repositorio: el navegador lo descarga de jsDelivr (o, si no responde, de unpkg o cdnjs) al usarlo.
-Tampoco Three.js (MIT), que sólo se descarga si se activa el tablero en 3D. Las piezas del 3D (`assets/3d/piezas.bin`) son el juego Staunton «Chess board & pieces» de OpenGameArt (CC0), reducido con `tools/modelos_3d.js`.
+Tampoco Three.js (MIT), que sólo se descarga si se activa el tablero en 3D. Los pesos de Maia-2 (MIT, CSSLab) sí están, en `assets/maia/maia2-rapid.bin` (28 MB), y sólo se descargan si se juega contra el rival humano con Maia-2. Las piezas del 3D (`assets/3d/piezas.bin`) son el juego Staunton «Chess board & pieces» de OpenGameArt (CC0), reducido con `tools/modelos_3d.js`.
 
 ---
 
@@ -131,6 +131,7 @@ src/core.js           Reglas (tablero 0x88), SAN multilingüe, evaluación y mot
 src/pgn.js            Árbol de variantes y lector/escritor PGN ([%cal], [%csl], [%eval], NAG)
 src/eco.js            Libro ECO en español, finales clásicos y antología de partidas
 src/pieces.js         Dibujo de las piezas
+src/maia.js           Red neuronal Maia-2 sin bibliotecas (codificación de la posición, capas y producto de matrices con SIMD de WebAssembly; también corre en un Worker)
 src/app/              La aplicación, repartida en ficheros que build.py une por orden de nombre (comparten ámbito: el número fija el orden)
   00-base.js            Utilidades, ajustes, notación, sonido, libro ECO y estado
   10-motor.js           Stockfish 19 → Stockfish 10 → motor interno, y evaluaciones guardadas
@@ -139,6 +140,7 @@ src/app/              La aplicación, repartida en ficheros que build.py une por
   25-jugadas.js         Lista de jugadas y variantes, comentario, gráfico, panel del motor y carga de partidas
   30-analisis.js        Análisis completo, informe, amenaza, «Piensa conmigo», «Habla con tus piezas» y «Aprende de tus errores»
   40-jugar.js           Jugar contra la CPU (niveles, estilos, reloj) y rival humano
+  41-maia.js            Rival humano con Maia-2: descarga de la red, copia en el navegador y elección de la jugada
   45-adivina-ciegas.js  «Adivina la jugada», a ciegas y visualización
   50-aperturas.js       Consultas a Lichess y explorador de aperturas
   60-biblioteca.js      Biblioteca (IndexedDB), filtros, .pgn abierto, marcadores, tarjetas y copias de seguridad
@@ -156,9 +158,9 @@ src/app/              La aplicación, repartida en ficheros que build.py une por
 src/help.html         Guía de uso (también se exporta a GUIA.md)
 problemas/            Paquetes de problemas descargables (generados con tools/paquetes_lichess.py a partir de la base de Lichess)
 cursos/               Cursos en PGN (aperturas, táctica, estrategia, finales y partidas), incluidos en la aplicación al construirla
-assets/               Icono (icon.svg y sus PNG, generados con tools/gen_icons.py) y captura
+assets/               Icono (icon.svg y sus PNG, generados con tools/gen_icons.py), captura, piezas 3D y pesos de Maia-2 (assets/maia/)
 notas/                Notas de cada versión
-tests/                Pruebas del núcleo y de la lógica (Node, segundos) y de extremo a extremo (Playwright, minutos)
+tests/                Pruebas del núcleo, de la lógica y de Maia-2 (Node, segundos) y de extremo a extremo (Playwright, minutos)
 tools/                Iconos, revisor de los cursos, generadores de las partidas comentadas, los repertorios y los problemas
 ```
 
@@ -192,6 +194,7 @@ SF=/tmp/sf/package/bin/stockfish-19-lite-single.js node tools/revisar_cursos.js 
 
 Los repertorios y las partidas comentadas se generan con `node tools/repertorios.js` y `node tools/partidas_comentadas.js`.
 Las piezas del tablero 3D (`assets/3d/piezas.bin`) se regeneran con `tools/modelos_3d_exportar.py` y `node tools/modelos_3d.js` (las instrucciones están al principio de este último).
+Los pesos de Maia-2 (`assets/maia/maia2-rapid.bin`) se regeneran desde su exportación ONNX con `python3 tools/maia_pesos.py maia2_rapid.onnx` (instrucciones y comprobaciones al principio del script); el núcleo SIMD del producto de matrices está en `tools/maia_gemm.wat`.
 El banco de problemas (`cursos/problemas.json`) se genera y se depura con Stockfish:
 
 ```bash
