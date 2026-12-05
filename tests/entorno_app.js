@@ -1,4 +1,4 @@
-/* Carga el código real de la aplicación (src/app/*.js, con core.js, pgn.js y eco.js) en Node, sin navegador.
+/* Carga el código real de la aplicación (src/app/*.js, con core.js, pgn.js, maia.js y eco.js) en Node, sin navegador.
    El DOM se sustituye por un «comodín» que acepta cualquier operación sin hacer nada, de modo que el código
    que pinta la interfaz al arrancar no falla y quedan disponibles las funciones de lógica pura para probarlas.
    localStorage es un almacén en memoria y la fecha se puede fijar (reloj.fijar) para que las pruebas no dependan del día. */
@@ -95,7 +95,7 @@ function crearEntorno(opciones = {}) {
     .replace("/*__COURSES__*/{}", () => JSON.stringify(cursos))
     .replace("/*__PUZZLES__*/[]", () => leer("cursos/problemas.json"))
     .replace("/*__PACKS__*/[]", () => leer("problemas/indice.json"));
-  for (const f of ["src/core.js", "src/pgn.js", "src/eco.js"]) vm.runInContext(leer(f), ctx, { filename: f });
+  for (const f of ["src/core.js", "src/pgn.js", "src/maia.js", "src/eco.js"]) vm.runInContext(leer(f), ctx, { filename: f });
   vm.runInContext(app, ctx, { filename: "src/app (unido)" });
 
   return {

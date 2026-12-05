@@ -27,6 +27,8 @@ jobs:
         run: node tests/test_reglas.js
       - name: Lógica de la aplicación (repasos, estadísticas, filtros, informe, sincronización)
         run: node tests/test_logica.js
+      - name: Rival humano con Maia-2 (red neuronal, con los pesos reales)
+        run: node tests/test_maia.js
       - name: Instalar Playwright
         # Con reintentos: a veces los servidores de paquetes de Ubuntu no responden desde GitHub
         run: |

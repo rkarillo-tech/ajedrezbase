@@ -67,6 +67,8 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (url.origin !== self.location.origin) return;
+  // La red Maia-2 (28 MB) la guarda la propia aplicación en IndexedDB: aquí no se copia, para no ocupar el doble
+  if (url.pathname.includes("/assets/maia/")) return;
 
   // Las piezas del tablero 3D no cambian con cada versión: se guardan aparte para que sigan disponibles sin conexión tras actualizar
   if (url.pathname.includes("/assets/3d/")) {
