@@ -386,7 +386,7 @@ def prueba_sin_conexion(browser):
 
 def prueba_navegadores(browser):
     """1.71 (I24): lo esencial, en cualquier navegador. Con «--navegadores» se ejecuta sola en Firefox y WebKit (Safari)."""
-    print(f"Lo esencial en {browser.browser_type.name}: importar, guardar, recargar, sin conexión y copia manual")
+    print(f"Lo esencial en {browser.browser_type.name}: importar, guardar, recargar, copia manual y sin conexión")
     import tempfile
 
     class Silencioso(http.server.SimpleHTTPRequestHandler):
@@ -395,7 +395,21 @@ def prueba_navegadores(browser):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Silencioso, directory=str(ROOT)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    ctx = contexto(browser)
+    vivo = {"si": True}
+
+    def apagar():
+        if vivo["si"]:
+            vivo["si"] = False
+            srv.shutdown()
+            srv.server_close()
+
+    # Sin rutas de Playwright (en Firefox y WebKit no conviven bien con el service worker) y con el motor interno:
+    # aquí se prueba lo esencial, no la carga de Stockfish desde los CDN (eso lo prueba la suite en Chromium)
+    def contexto_limpio():
+        c = browser.new_context(viewport={"width": 1400, "height": 1000})
+        c.add_init_script("if (!localStorage.getItem('ajedrezSettings')) localStorage.setItem('ajedrezSettings', JSON.stringify({ engine: 'internal' }))")
+        return c
+    ctx = contexto_limpio()
     ctx2 = None
     try:
         pg, errores = nueva_pagina(ctx, url)
@@ -409,12 +423,6 @@ def prueba_navegadores(browser):
         pg.wait_for_function("typeof Lib !== 'undefined' && Lib.ready", timeout=20000)
         comprobar(pg.evaluate("Lib.games.size === 1 && [...Lib.games.values()][0].plies === 92 && [...Lib.games.values()][0].white.startsWith('Irizanin')"),
                   "la partida guardada sigue en la biblioteca al recargar (IndexedDB)")
-        pg.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller", timeout=20000)
-        ctx.set_offline(True)
-        pg.reload()
-        pg.wait_for_function("typeof Lib !== 'undefined' && Lib.ready", timeout=20000)
-        comprobar(pg.locator("#board .square").count() == 64 and pg.evaluate("Lib.games.size") == 1, "sin conexión se abre igual, con la biblioteca")
-        ctx.set_offline(False)
         comprobar(pg.evaluate("syncState") in ("unsupported", "none"), f"la sincronización se ofrece sólo donde se puede (aquí: {pg.evaluate('syncState')})")
         with pg.expect_download() as dl:
             pg.evaluate("$('libBackup').click()")
@@ -422,17 +430,24 @@ def prueba_navegadores(browser):
         dl.value.save_as(str(copia))
         datos = json.loads(copia.read_text(encoding="utf-8"))
         comprobar(datos.get("app") == "AjedrezBase" and len(datos.get("games", [])) == 1, "«⬇ Copia de seguridad» descarga un archivo con la biblioteca")
-        ctx2 = contexto(browser)
+        ctx2 = contexto_limpio()
         pg2, err2 = nueva_pagina(ctx2, url)
         pg2.set_input_files("#jsonFileInput", str(copia))
         pg2.wait_for_function("Lib.games.size === 1", timeout=10000)
         comprobar("Copia restaurada" in pg2.inner_text("#toast") and pg2.evaluate("[...Lib.games.values()][0].plies") == 92, "y en otro navegador vacío «⬆ Restaurar copia» la recupera")
+        # Sin conexión: el servidor deja de responder (como al perder la red; el «modo sin conexión» de Playwright en
+        # Firefox no pasa por el service worker) y la aplicación se abre con la copia que guardó el service worker
+        pg.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller", timeout=20000)
+        apagar()
+        pg.reload()
+        pg.wait_for_function("typeof Lib !== 'undefined' && Lib.ready", timeout=20000)
+        comprobar(pg.locator("#board .square").count() == 64 and pg.evaluate("Lib.games.size") == 1, "sin conexión se abre igual, con la biblioteca")
         comprobar(not errores and not err2, "sin errores de JavaScript" + (": " + "; ".join(errores + err2) if errores or err2 else ""))
     finally:
         ctx.close()
         if ctx2:
             ctx2.close()
-        srv.shutdown()
+        apagar()
 
 
 def prueba_grafico_variante(browser):
