@@ -486,11 +486,21 @@ function importResultMsg(r, extra = "") {
   descImportAmbiguity(r);   // 📜 una jugada descriptiva ambigua (PxP): elegir en el tablero y seguir leyendo
   flowImported(r);   // 🧭 el siguiente paso, encima de las jugadas
 }
+/* 1.70.1: un PGN con una posición inicial imposible no se carga y la partida abierta sigue en el tablero */
+function fenRefused(r) {
+  if (!r.error || !r.error.fen) return false;
+  const msg = `No se ha cargado: ${r.error.label} no es válida. ${r.error.message}`, el = $("importResult");
+  el.className = "small msg-err";
+  el.textContent = "⚠ " + msg;
+  toast(msg, 5000);
+  return true;
+}
 function looksLikeFen(t) { return /^\s*[prnbqkPRNBQK1-8]+(\/[prnbqkPRNBQK1-8]+){7}\s+[wb]\b/.test(t); }
 function loadPgnText(text, opts = {}) {
   const parts = Pgn.splitGames(text);
   if (!parts.length) { toast("No se encontraron jugadas en el texto."); return null; }
   const r = Pgn.parseGame(parts[0], { lang: opts.lang || "auto" });
+  if (fenRefused(r)) return null;
   const name = opts.name !== undefined ? opts.name : (r.game.headers.White && r.game.headers.White !== "Blancas" ? `${r.game.headers.White} – ${r.game.headers.Black}` : "");
   const target = opts.endAtEnd ? Pgn.mainlineFrom(r.game.root).pop() : null;
   if (setGame(r.game, { name, current: target || r.game.root }) === false) return null;
@@ -499,6 +509,8 @@ function loadPgnText(text, opts = {}) {
 function loadFen(fen) {
   try {
     const g = Pgn.newGame(fen.trim());
+    const bad = Chess.problem(g.root.state);   // 1.70.1: el mismo criterio que el editor (antes se aceptaba, p. ej., sin rey negro)
+    if (bad) { toast("FEN no válida: " + bad, 5000); return false; }
     if (setGame(g, { name: "" }) === false) return false;
     toast("Posición FEN cargada.");
     return true;

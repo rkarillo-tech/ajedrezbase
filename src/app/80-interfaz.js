@@ -477,6 +477,7 @@ $("importBtn").onclick = () => {
   if (looksLikeFen(text)) { loadFen(text); return; }
   const parts = Pgn.splitGames(text);
   const r = Pgn.parseGame(parts[0] || text, { lang: $("notation").value });
+  if (fenRefused(r)) return;
   if (setGame(r.game, { name: defaultTitle(r.game.headers).startsWith("Estudio ") ? "" : defaultTitle(r.game.headers) }) === false) return;
   let extra = " Si te interesa, pulsa «💾 Guardar en biblioteca».";
   if (parts.length > 1) { setCollection(text, true, "texto pegado"); extra = ` El texto tenía ${parts.length} partidas: se muestra la primera y todas están en «📚 Biblioteca › 🗂 Abrir .pgn» (sin guardar).`; }
@@ -706,7 +707,7 @@ $("edApplyBtn").onclick = applyEditor;
 $("edCancelBtn").onclick = closeEditor;
 ["edTurn", "edCK", "edCQ", "edCk", "edCq"].forEach(id => $(id).onchange = editorFenFromForm);
 $("edFen").onchange = e => {
-  try { editor.state = Chess.parseFen(e.target.value); editor.sel = null; editorChanged(); }
+  try { editor.state = Chess.parseFen(e.target.value); editor.base = Chess.clone(editor.state); editor.sel = null; editorChanged(); }
   catch (err) { $("edMsg").className = "small msg-err"; $("edMsg").textContent = "⚠ " + err.message; }
 };
 

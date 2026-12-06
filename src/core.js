@@ -73,10 +73,26 @@ var Chess = (function () {
      al paso, y ese derecho sólo existe si la captura es legal. Se calcula sólo cuando hay casilla al paso. */
   function repKey(s) {
     const k = posKey(s);
-    if (s.ep < 0) return k;
-    return legal(s).some(m => m.flag === "ep") ? `${k} ${sqName(s.ep)}` : k;
+    return epMatters(s) ? `${k} ${sqName(s.ep)}` : k;
   }
   function clone(s) { return { b: s.b.slice(), t: s.t, c: s.c, ep: s.ep, half: s.half, full: s.full }; }
+  /* ¿Se puede capturar al paso de verdad? Primero lo barato (un peón propio al lado del que avanzó dos) y, sólo si lo
+     hay, que la captura sea legal (podría dejar el rey en jaque). Sin eso, la casilla al paso no cambia la posición. */
+  function epMatters(s) {
+    if (s.ep < 0) return false;
+    const from = s.ep + (s.t === 1 ? 16 : -16), pawn = s.t === 1 ? "P" : "p";
+    if (!(((from - 1) & 0x88) === 0 && s.b[from - 1] === pawn) && !(((from + 1) & 0x88) === 0 && s.b[from + 1] === pawn)) return false;
+    return legal(s).some(m => m.flag === "ep");
+  }
+  /* Qué impide que una posición sea posible (el mismo criterio en el editor, «Cargar FEN» y la cabecera FEN del PGN) */
+  function problem(s) {
+    const cnt = material(s);
+    if ((cnt.K || 0) !== 1 || (cnt.k || 0) !== 1) return "Debe haber exactamente un rey de cada color.";
+    if ((cnt.P || 0) > 8 || (cnt.p || 0) > 8) return "No puede haber más de 8 peones por bando.";
+    for (let c = 0; c < 8; c++) if ("Pp".includes(s.b[c]) || "Pp".includes(s.b[112 + c])) return "Los peones no pueden estar en la 1ª u 8ª fila.";
+    if (inCheck(s, -s.t)) return `El rey de las ${s.t === 1 ? "negras" : "blancas"} está en jaque pero no les toca mover: posición imposible.`;
+    return null;
+  }
 
   /* ---------------- Ataques y jaques ---------------- */
   function attacked(b, t, by) {
@@ -405,7 +421,8 @@ var Chess = (function () {
     }
     if (s.t === -1) { h1 ^= Z1[768]; h2 ^= Z2[768]; }
     h1 ^= Z1[769 + s.c]; h2 ^= Z2[769 + s.c];
-    if (s.ep >= 0) { h1 ^= Z1[785 + (s.ep & 7)]; h2 ^= Z2[785 + (s.ep & 7)]; }
+    // La casilla al paso sólo cuenta si se puede capturar (como en la triple repetición): si no, «e3» y «-» son la misma posición
+    if (s.ep >= 0 && epMatters(s)) { h1 ^= Z1[785 + (s.ep & 7)]; h2 ^= Z2[785 + (s.ep & 7)]; }
     return (h1 >>> 0) * 2097152 + ((h2 >>> 0) & 0x1fffff);
   }
 
@@ -717,7 +734,7 @@ var Chess = (function () {
   }
 
   return {
-    START_FEN, FILES, VAL, on, color, sqName, sqIdx, parseFen, toFen, boardFen, posKey, repKey, clone,
+    START_FEN, FILES, VAL, on, color, sqName, sqIdx, parseFen, toFen, boardFen, posKey, repKey, clone, epMatters, problem,
     attacked, attackers, kingSq, inCheck, pseudo, legal, apply, san, sanBase, uci, moveFromUci,
     parseMove, cleanToken, insufficient, material, hash, evaluate, search, clearTT, workerMain, MATE,
     pawnStructure, bishopPair, isOutpost, nonPawnCount

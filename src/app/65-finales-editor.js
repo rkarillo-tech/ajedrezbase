@@ -156,14 +156,8 @@ function syncEditorForm() {
   if (document.activeElement !== $("edFen")) $("edFen").value = Chess.toFen(s);
   $("edMsg").textContent = "";
 }
-function validatePosition(s) {
-  const cnt = Chess.material(s);
-  if ((cnt.K || 0) !== 1 || (cnt.k || 0) !== 1) return "Debe haber exactamente un rey de cada color.";
-  if ((cnt.P || 0) > 8 || (cnt.p || 0) > 8) return "No puede haber más de 8 peones por bando.";
-  for (let c = 0; c < 8; c++) if ("Pp".includes(s.b[c]) || "Pp".includes(s.b[112 + c])) return "Los peones no pueden estar en la 1ª u 8ª fila.";
-  if (Chess.inCheck(s, -s.t)) return `El rey de las ${s.t === 1 ? "negras" : "blancas"} está en jaque pero no les toca mover: posición imposible.`;
-  return null;
-}
+// 1.70.1: el mismo criterio que «Cargar FEN» y la cabecera FEN de un PGN (Chess.problem, en src/core.js)
+const validatePosition = s => Chess.problem(s);
 function openEditor() {
   if (trainer.active) stopTraining(true);
   if (ui.cpu.on) stopCpu(true);
@@ -172,10 +166,10 @@ function openEditor() {
   stopAutoplay();
   Engine.cancel("live");
   editor.active = true;
+  // 1.70.1: se conservan la casilla al paso y los contadores; si no tocas nada, «Empezar desde esta posición» deja la misma
   editor.state = Chess.clone(cur().state);
-  editor.state.ep = -1;
-  editor.state.half = 0;
   editor.origin = Chess.clone(editor.state);
+  editor.base = Chess.clone(editor.state);
   editor.sel = null;
   editor.tool = "MOVE";
   ui.selected = null;
@@ -204,7 +198,12 @@ function applyEditor() {
   const err = validatePosition(editor.state);
   if (err) { editorMsg("⚠ " + err, true); return false; }
   if (!confirmLeave()) return false;
-  const fen = Chess.toFen(editor.state);
+  // Sin cambios en piezas, turno y enroques respecto a lo que se abrió (o a la FEN escrita), se conservan el derecho a
+  // capturar al paso y los contadores; si cambió algo, es un diagrama nuevo: sin casilla al paso y desde la jugada 0
+  const s = Chess.clone(editor.state), b = editor.base;
+  if (b && s.b.join("") === b.b.join("") && s.t === b.t && s.c === b.c) { s.ep = b.ep; s.half = b.half; s.full = b.full; }
+  else { s.ep = -1; s.half = 0; }
+  const fen = Chess.toFen(s);
   editor.active = false;
   editor.sel = null;
   setEditorUi(false);

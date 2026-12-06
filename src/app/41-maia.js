@@ -11,7 +11,7 @@
 const MAIA_FILE = "assets/maia/maia2-rapid.bin", MAIA_KEY = "maia2-rapid-1", MAIA_LS = "ajedrezMaia", MAIA_MB = 28;
 const maiaStored = () => !!LS.get(MAIA_LS, null);
 const MaiaRival = {
-  w: null, local: null, ready: false, busy: null, progress: 0, error: "", simd: false, seq: 0, wait: new Map(), ms: 0,
+  w: null, local: null, ready: false, stored: false, busy: null, progress: 0, error: "", simd: false, seq: 0, wait: new Map(), ms: 0,
   url() { return (servedOverHttp() ? "" : B3_MODEL_WEB) + MAIA_FILE; },
   /* Deja la red lista: la copia guardada o, si no hay, la descarga (con progreso). Devuelve si se ha podido. */
   load() {
@@ -19,19 +19,29 @@ const MaiaRival = {
     if (this.busy) return this.busy;
     this.error = "";
     this.busy = (async () => {
+      let cached = false;
       try {
-        let buf = await EngineCache.get(MAIA_KEY);
-        if (!(buf instanceof ArrayBuffer) || buf.byteLength < 1e6) {
+        let buf = await EngineCache.get(MAIA_KEY), saved = true;
+        cached = buf instanceof ArrayBuffer && buf.byteLength >= 1e6;
+        if (!cached) {
           buf = await this.download();
-          if (!(await EngineCache.put(MAIA_KEY, buf))) console.warn("Maia-2: no se pudo guardar en el navegador (¿sin espacio?); se usará sólo en esta sesión");
+          saved = !!(await EngineCache.put(MAIA_KEY, buf));
+          if (!saved) console.warn("Maia-2: no se pudo guardar en el navegador (¿sin espacio?); se usará sólo en esta sesión");
         }
-        LS.set(MAIA_LS, { v: 1, bytes: buf.byteLength, at: Date.now() });
+        const bytes = buf.byteLength;
         await this.start(buf);
+        // 1.70.1: «descargada en este navegador» sólo si de verdad quedó guardada y arranca (antes se decía aunque fallara el guardado)
+        this.stored = saved;
+        if (saved) LS.set(MAIA_LS, { v: 1, bytes, at: Date.now() });
+        else { try { localStorage.removeItem(MAIA_LS); } catch {} }
         this.ready = true;
         return true;
       } catch (e) {
         console.warn("Maia-2:", e);
         this.error = isNetErr(e) ? netMsg() : (e && e.message) || String(e);
+        // La copia guardada no arranca (dañada o de otra versión): se borra para descargarla de nuevo la próxima vez
+        // (si sólo tardó demasiado, en un dispositivo lento, se conserva)
+        if (cached && !/a tiempo/.test(this.error)) { await EngineCache.del(MAIA_KEY); try { localStorage.removeItem(MAIA_LS); } catch {} }
         return false;
       } finally {
         this.busy = null; this.progress = 0;
@@ -120,6 +130,7 @@ const MaiaRival = {
     this.w = null; this.local = null; this.ready = false;
     await EngineCache.del(MAIA_KEY);
     try { localStorage.removeItem(MAIA_LS); } catch {}
+    this.stored = false;
     renderMaiaStatus();
   }
 };
@@ -167,7 +178,7 @@ function renderMaiaStatus() {
   const st = $("maiaStatus"), btns = $("maiaBtns");
   if (st) {
     const kb = (LS.get(MAIA_LS, null) || {}).bytes;
-    st.textContent = MaiaRival.ready ? `🟢 Lista en este navegador${MaiaRival.ms ? ` · ${MaiaRival.ms} ms por jugada` : ""}${MaiaRival.simd ? "" : " (sin SIMD: más lenta)"}.`
+    st.textContent = MaiaRival.ready ? `🟢 Lista ${MaiaRival.stored ? "en este navegador" : "sólo en esta sesión: no se pudo guardar en el navegador (¿sin espacio?), así que sin conexión no estará la próxima vez"}${MaiaRival.ms ? ` · ${MaiaRival.ms} ms por jugada` : ""}${MaiaRival.simd ? "" : " (sin SIMD: más lenta)"}.`
       : MaiaRival.busy ? `⏳ ${MaiaRival.progress ? `Descargando… ${Math.round(MaiaRival.progress * 100)} %` : "Preparando…"}`
       : maiaStored() ? `💾 Descargada en este navegador (${kb ? Math.round(kb / 1e6) : MAIA_MB} MB): se prepara al jugar contra el rival humano.`
       : `⚪ Sin descargar (${MAIA_MB} MB, una sola vez). Se pide al jugar contra el rival humano con «🧠 Maia-2».${MaiaRival.error ? ` Último intento: ${MaiaRival.error}.` : ""}`;
@@ -179,7 +190,8 @@ function renderMaiaStatus() {
   if (info) {
     const show = !!humanElo($("cpuLevel").value) && $("cpuOpponent").value !== "two" && $("cpuHumanEngine").value === "maia";
     info.hidden = !show;
-    if (show) info.textContent = MaiaRival.ready || maiaStored() ? "🧠 Maia-2 ya está en este navegador: funciona sin conexión."
+    if (show) info.textContent = maiaStored() ? "🧠 Maia-2 ya está en este navegador: funciona sin conexión."
+      : MaiaRival.ready ? "🧠 Maia-2 está lista en esta sesión, pero no se pudo guardar en el navegador: sin conexión no estará la próxima vez."
       : `🧠 La primera vez hay que descargar la red Maia-2 (${MAIA_MB} MB, una sola vez). Mientras se descarga, el rival juega las primeras jugadas con el libro de aperturas.`;
   }
   if (ui.cpu.on && ui.cpu.maia && !ui.cpu.two) {

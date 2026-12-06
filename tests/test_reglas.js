@@ -89,6 +89,41 @@ console.log("Triple repetición y captura al paso (1.59.1)");
   comprobar(Chess.repKey(s3) === Chess.repKey(s4) && Chess.repKey(Chess.parseFen("8/8/8/3Pp3/8/8/8/K5k1 w - e6 0 1")) !== Chess.repKey(Chess.parseFen("8/8/8/3Pp3/8/8/8/K5k1 w - - 0 1")), "sólo cuenta si la captura al paso es legal (no si deja al rey en jaque)");
 }
 
+console.log("Auditoría de la 1.70.0: PGN, posiciones y al paso (1.70.1)");
+{
+  // 04: colecciones sin cabeceras, separadas por su resultado
+  const two = Pgn.splitGames("1. e4 e5 1-0\n\n1. d4 d5 0-1\n");
+  comprobar(two.length === 2 && Pgn.parseGame(two[1]).game.root.children[0].san === "d4", "dos partidas sin cabeceras («1. e4 e5 1-0» y «1. d4 d5 0-1») se leen como dos (antes, sólo la primera)");
+  comprobar(Pgn.splitGames("1. e4 e5 1-0 1. d4 d5 0-1").length === 2, "también si van en la misma línea");
+  comprobar(Pgn.splitGames("1. e4 { fin 1-0 de algo } e5 (1... c5 0-1) 2. Nf3 *\n").length === 1, "un resultado dentro de un comentario o de una variante no corta la partida");
+  comprobar(Pgn.splitGames("1. e4 e5 1-0\n{ comentario final }\n").length === 1, "un comentario después del resultado se queda en su partida");
+  comprobar(Pgn.splitGames('[White "A"]\n\n1. e4 1-0\n\n[White "B"]\n\n1. d4 0-1\n').map(g => g.headers.White).join() === "A,B", "las partidas con cabeceras se separan como siempre");
+  comprobar(Pgn.splitGames('[White "A"]\n\n1. e4 1-0\n\n1. c4 *\n').length === 2, "y tras una con cabeceras, otra sin ellas también");
+  // 05: relojes al exportar
+  const clk = c => (Pgn.exportPgn(Pgn.parseGame(`1. e4 { ${c} } *`, { lang: "en" }).game).match(/\[%(clk|emt) [^\]]+\]/g) || []).join(" ");
+  comprobar(clk("[%clk 0:04:59.98]") === "[%clk 0:05:00]" && clk("[%clk 0:59:59.97]") === "[%clk 1:00:00]" && clk("[%clk 0:00:12.34]") === "[%clk 0:00:12.3]" && clk("[%clk 1:02:03]") === "[%clk 1:02:03]",
+    "el reloj se redondea antes de repartirlo: 0:04:59.98 se exporta como 0:05:00 (antes, «0:04:60.0»)");
+  comprobar(clk("[%clk 0:03:00] [%emt 0:00:07]") === "[%clk 0:03:00] [%emt 0:00:07]", "el tiempo empleado ([%emt]) se conserva al volver a exportar");
+  // 09: «#0» importado tras un mate
+  const m = Pgn.mainlineFrom(Pgn.parseGame('[Result "1-0"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# {[%eval #0]} 1-0', { lang: "en" }).game.root).pop();
+  const mb = Pgn.mainlineFrom(Pgn.parseGame("1. f3 e5 2. g4 Qh4# {[%eval #0]} 0-1", { lang: "en" }).game.root).pop();
+  comprobar(m.eval && m.eval.mate === 0 && m.eval.winner === 1 && mb.eval.winner === -1, "un «[%eval #0]» importado tras un mate guarda quién ganó según el tablero (antes se leía como victoria negra)");
+  comprobar(!Pgn.parseGame("1. e4 {[%eval #0]} *", { lang: "en" }).game.root.children[0].eval, "un «#0» en una posición que no es mate no se usa");
+  // 10: posiciones imposibles
+  comprobar(Chess.problem(Chess.parseFen("8/8/8/8/8/8/8/4K3 w - - 0 1")) === "Debe haber exactamente un rey de cada color." && Chess.problem(Chess.parseFen(Chess.START_FEN)) === null
+    && /1ª u 8ª/.test(Chess.problem(Chess.parseFen("4k3/8/8/8/8/8/8/P3K3 w - - 0 1"))) && /jaque/.test(Chess.problem(Chess.parseFen("4k3/8/8/8/8/8/4R3/4K3 w - - 0 1"))),
+    "Chess.problem: sin un rey de cada color, peones en la 1ª fila o el rey del que no juega en jaque");
+  const bad = Pgn.parseGame('[SetUp "1"]\n[FEN "8/8/8/8/8/8/8/4K3 w - - 0 1"]\n\n1. Kd2 *');
+  comprobar(bad.count === 0 && bad.error && bad.error.fen && /un rey de cada color/.test(bad.error.message), "un PGN con una posición inicial imposible no se lee y dice por qué");
+  // 18: la casilla al paso sólo cuenta si se puede capturar
+  const e3 = Chess.parseFen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"), sin = Chess.parseFen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
+  comprobar(Chess.hash(e3) === Chess.hash(sin), "tras 1. e4, la FEN con «e3» y la FEN con «-» son la misma posición para buscar (antes no se encontraban)");
+  const d6 = Chess.parseFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 42"), d6no = Chess.parseFen("4k3/8/8/3pP3/8/8/8/4K3 w - - 0 42");
+  comprobar(Chess.hash(d6) !== Chess.hash(d6no) && Chess.epMatters(d6) && !Chess.epMatters(e3), "con una captura al paso legal, sí son posiciones distintas");
+  const pin = Chess.parseFen("8/8/8/KPp4r/8/8/8/4k3 w - c6 0 1");
+  comprobar(!Chess.epMatters(pin) && Chess.hash(pin) === Chess.hash(Chess.parseFen("8/8/8/KPp4r/8/8/8/4k3 w - - 0 1")), "si la captura al paso dejaría el rey en jaque, tampoco cuenta");
+}
+
 console.log("Notación descriptiva española (1.63)");
 {
   const opera = "1.P4R P4R 2.C3AR P3D 3.P4D A5CR 4.PxP AxC 5.DxA PxP 6.A4AD C3AR 7.D3CD D2R 8.C3A P3AD 9.A5CR P4CD 10.CxP PxC 11.AxPC+ CD2D 12.0-0-0 T1D 13.TxC TxT 14.T1D D3R 15.AxT+ CxA 16.D8C+ CxD 17.T8D++ 1-0";

@@ -590,6 +590,16 @@ seccion("Rival humano con Maia-2 (1.70): imprecisión según el Elo y valoració
   comprobar(A.maiaEval(1, 1).cp === A.maiaEval(0.99, 1).cp && A.maiaEval(0, -1).cp === A.maiaEval(0.01, -1).cp, "sin infinitos en los extremos");
 });
 
+seccion("Bandera caída: ¿puede dar mate el rival? (FIDE 6.9, 1.70.1)", () => {
+  const C = A.Chess, H = (fen, c) => A.hasMatingMaterial(C.parseFen(fen), c);
+  comprobar(H("k7/p1K4p/8/8/6B1/8/8/8 b - - 0 1", 1), "rey y alfil contra rey y peones: hay mate posible (1… h6 2. Af3#), así que gana el del alfil (antes, tablas)");
+  comprobar(!H("k7/2K5/8/8/6B1/8/8/8 b - - 0 1", 1) && !H("k7/2K5/8/8/6N1/8/8/8 b - - 0 1", 1), "rey y una pieza menor contra rey solo: tablas");
+  comprobar(H("k7/p1K5/8/8/6N1/8/8/8 b - - 0 1", 1) && H("k7/2K5/8/8/6N1/8/8/7r w - - 0 1", 1), "rey y caballo contra cualquier pieza del rival: hay mate posible");
+  comprobar(!H("k7/2K5/8/3b4/6B1/8/8/8 b - - 0 1", 1) && H("k7/2K5/8/2b5/6B1/8/8/8 b - - 0 1", 1), "alfil contra alfil: del mismo color, imposible; de distinto color, posible");
+  comprobar(H("k7/2K5/8/8/5BB1/8/8/8 b - - 0 1", 1) && !H("k7/2K5/8/8/4B1B1/8/8/8 b - - 0 1", 1), "dos alfiles: de distinto color dan mate; del mismo color, no");
+  comprobar(H("k7/2K5/8/8/8/8/8/7P w - - 0 1", 1) && !H("k7/2K5/8/8/8/8/8/7r w - - 0 1", 1), "con un peón, torre o dama siempre se puede; con rey solo, nunca");
+});
+
 if (fallos.length) { console.log(`\n${fallos.length} prueba(s) fallida(s)`); process.exit(1); }
 console.log(`\nTodas las pruebas de lógica superadas (${((Date.now() - t0) / 1000).toFixed(1)} s).`);
 process.exit(0);

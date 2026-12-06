@@ -76,10 +76,12 @@ var Pgn = (function (C) {
       return "";
     });
     // Tiempo que le quedaba en el reloj tras la jugada ([%clk 0:04:58] o [%clk 0:04:58.3]): se guarda en segundos
-    let clk = null;
+    let clk = null, emt = null;
     rest = rest.replace(/\[%clk\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\s*\]/g, (_, h, m, sec) => { clk = +h * 3600 + +m * 60 + parseFloat(sec); return ""; });
+    // Tiempo empleado en la jugada ([%emt 0:00:12]): no se enseña, pero se conserva al volver a exportar
+    rest = rest.replace(/\[%emt\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\s*\]/g, (_, h, m, sec) => { emt = +h * 3600 + +m * 60 + parseFloat(sec); return ""; });
     rest = rest.replace(/\[%(clk|emt|tqu)[^\]]*\]/g, "").replace(/\s+/g, " ").trim();
-    return { text: rest, shapes, ev, clk };
+    return { text: rest, shapes, ev, clk, emt };
   }
   function shapesToComment(shapes) {
     if (!shapes || !shapes.length) return "";
@@ -93,19 +95,40 @@ var Pgn = (function (C) {
   function splitGames(text) {
     const lines = String(text || "").replace(/\r\n?/g, "\n").replace(/^﻿/, "").split("\n");
     const games = [];
-    let cur = null, inMoves = false, braces = 0;
+    let cur = null, inMoves = false, braces = 0, parens = 0, ended = false;
     const flush = () => { if (cur && (cur.movetext.trim() || Object.keys(cur.headers).length)) games.push(cur); };
     for (const line of lines) {
       const hm = braces === 0 ? line.match(/^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]\s*$/) : null;
       if (hm) {
         if (!cur || inMoves) { flush(); cur = { headers: {}, movetext: "" }; inMoves = false; }
+        ended = false; parens = 0;
         cur.headers[hm[1]] = hm[2].replace(/\\(.)/g, "$1");
         continue;
       }
       if (!cur) cur = { headers: {}, movetext: "" };
-      if (line.trim()) {
-        if (!line.trim().startsWith("%")) { cur.movetext += line + "\n"; inMoves = true; }
-        for (const ch of line) { if (ch === "{") braces++; else if (ch === "}") braces = Math.max(0, braces - 1); }
+      if (!line.trim() || line.trim().startsWith("%")) continue;
+      // 1.70.1: sin cabeceras, una partida termina en su resultado (fuera de comentarios y variantes): lo que sigue es otra
+      let rest = line;
+      while (rest) {
+        // (lo que viene tras el resultado sólo empieza otra partida si empieza por una jugada: un comentario final se queda)
+        if (ended && braces === 0 && /^\s*[\da-hKQRBNO]/.test(rest)) { flush(); cur = { headers: {}, movetext: "" }; inMoves = false; ended = false; parens = 0; }
+        let cut = -1;
+        for (let i = 0; i < rest.length; i++) {
+          const ch = rest[i];
+          if (braces) { if (ch === "}") braces--; continue; }
+          if (ch === "{") braces++;
+          else if (ch === ";") break;   // comentario hasta el final de la línea
+          else if (ch === "(") parens++;
+          else if (ch === ")") parens = Math.max(0, parens - 1);
+          else if (!parens && (ch === "1" || ch === "0" || ch === "*") && (i === 0 || /\s/.test(rest[i - 1]))) {
+            const r = rest.startsWith("1-0", i) || rest.startsWith("0-1", i) ? 3 : rest.startsWith("1/2-1/2", i) ? 7 : ch === "*" ? 1 : 0;
+            if (r && (i + r === rest.length || /\s/.test(rest[i + r]))) { ended = true; cut = i + r; break; }
+          }
+        }
+        if (cut < 0) { cur.movetext += rest + "\n"; inMoves = true; break; }
+        cur.movetext += rest.slice(0, cut) + "\n"; inMoves = true;
+        rest = rest.slice(cut);
+        if (!rest.trim()) break;
       }
     }
     flush();
@@ -155,6 +178,9 @@ var Pgn = (function (C) {
     let fen = opts.fen || (headers.FEN && headers.FEN.trim()) || C.START_FEN;
     const game = newGame(fen);
     game.headers = Object.assign(game.headers, headers);
+    // 1.70.1: una posición inicial imposible (sin un rey, peones en la 1ª fila…) no se lee: se dice por qué
+    const bad = C.problem(game.root.state);
+    if (bad) return { game, count: 0, error: { token: "FEN", label: "la posición inicial (FEN)", message: bad, fen: true }, nullSkipped: 0 };
     if (!headers.Event) game.headers.Event = opts.defaultEvent || game.headers.Event;
     let lang = opts.lang && opts.lang !== "auto" && opts.lang !== "figurines" && opts.lang !== "uci" ? opts.lang : detectLang(parts.movetext);
     const tokens = tokenize(lang === "desc" ? descPrepare(parts.movetext) : parts.movetext);
@@ -179,8 +205,13 @@ var Pgn = (function (C) {
         } else if (!pending) {
           cur.comment = (cur.comment ? cur.comment + " " : "") + pc.text;
           cur.shapes.push(...pc.shapes);
-          if (pc.ev) cur.eval = Object.assign({ depth: 0, source: "pgn" }, pc.ev);
+          if (pc.ev) {
+            // «#0» (mate ya dado): quién ganó lo dice el tablero; si el tablero no está en mate, no se usa
+            if (pc.ev.mate === 0) { if (!C.legal(cur.state).length && C.inCheck(cur.state)) cur.eval = { depth: 0, source: "pgn", mate: 0, winner: -cur.state.t }; }
+            else cur.eval = Object.assign({ depth: 0, source: "pgn" }, pc.ev);
+          }
           if (pc.clk != null) cur.clk = pc.clk;
+          if (pc.emt != null) cur.emt = pc.emt;
         } else pending += (pending ? " " : "") + pc.text;
       } else if (tk.type === "open") {
         stack.push(cur);
@@ -405,12 +436,18 @@ var Pgn = (function (C) {
     return { move: mv, nag: nm ? nm[1] : "" };
   }
   /* ---------- Escribir PGN ---------- */
+  /* h:mm:ss con décimas si las hay. Se redondea ANTES de repartir en horas, minutos y segundos: 4:59.98 → 0:05:00, no 0:04:60.0 */
+  function clockText(sec) {
+    const d = Math.round(Math.max(0, sec) * 10), h = Math.floor(d / 36000), m = Math.floor(d % 36000 / 600), s = d % 600;
+    return `${h}:${String(m).padStart(2, "0")}:${s % 10 ? (s / 10).toFixed(1).padStart(4, "0") : String(s / 10).padStart(2, "0")}`;
+  }
   function escapeHeader(v) { return String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"'); }
   function commentOf(n, opts) {
     let txt = "";
     if (opts.shapes !== false) txt += shapesToComment(n.shapes);
     if (opts.evals && n.eval && (n.eval.cp != null || n.eval.mate != null)) txt += n.eval.mate != null ? `[%eval #${n.eval.mate}]` : `[%eval ${(n.eval.cp / 100).toFixed(2)}]`;
-    if (opts.clocks !== false && n.clk != null) { const t = Math.max(0, n.clk), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sc = t % 60; txt += (txt ? " " : "") + `[%clk ${h}:${String(m).padStart(2, "0")}:${(sc % 1 ? sc.toFixed(1) : String(Math.round(sc))).padStart(sc % 1 ? 4 : 2, "0")}]`; }
+    if (opts.clocks !== false && n.clk != null) txt += (txt ? " " : "") + `[%clk ${clockText(n.clk)}]`;
+    if (opts.clocks !== false && n.emt != null) txt += (txt ? " " : "") + `[%emt ${clockText(n.emt)}]`;
     if (opts.comments !== false && n.comment) txt += (txt ? " " : "") + n.comment.replace(/[{}]/g, "");
     return txt ? `{ ${txt} }` : "";
   }

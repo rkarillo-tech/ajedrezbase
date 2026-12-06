@@ -344,9 +344,17 @@ def prueba_ayuda_y_movil(browser):
 
 def prueba_sin_conexion(browser):
     print("Versión web instalable y uso sin conexión")
+    caido = {"si": False}
     class Silencioso(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):
             pass
+        def do_GET(self):
+            # 1.70.1: el servidor puede «caerse» un momento (503) para ver que se abre la copia guardada
+            if caido["si"] and self.path.split("?")[0] in ("/", "/index.html"):
+                self.send_response(503); self.send_header("Content-Type", "text/html"); self.end_headers()
+                self.wfile.write(b"<h1>503 Service Unavailable</h1>")
+                return
+            super().do_GET()
     handler = functools.partial(Silencioso, directory=str(ROOT))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -362,10 +370,84 @@ def prueba_sin_conexion(browser):
         pg.reload()
         pg.wait_for_function("typeof Lib !== 'undefined' && Lib.ready", timeout=20000)
         comprobar(pg.locator("#board .square").count() == 64, "sin conexión la aplicación se abre igual")
+        ctx.set_offline(False)
+        caido["si"] = True
+        pg.reload()
+        pg.wait_for_function("typeof Lib !== 'undefined' && Lib.ready", timeout=20000)
+        comprobar(pg.locator("#board .square").count() == 64 and "503" not in pg.content()[:2000], "si el servidor responde un error momentáneo (503), se abre la copia guardada en vez de su página de error")
+        caido["si"] = False
         comprobar(not errores, "sin errores de JavaScript" + (": " + "; ".join(errores) if errores else ""))
     finally:
         ctx.close()
         srv.shutdown()
+
+
+def prueba_auditoria_170(browser):
+    print("Correcciones de la auditoría de la 1.70.0 (1.70.1)")
+    ctx = contexto(browser)
+    pg, errores = nueva_pagina(ctx)
+    pg.wait_for_function("Engine.ready", timeout=20000)
+    # 10: «Cargar FEN» y la cabecera FEN de un PGN con una posición imposible: no se cargan y la partida sigue
+    pg.fill("#moveInput", "1. e4 e5 2. Nf3")
+    pg.click("#importBtn")
+    antes = pg.evaluate("Chess.toFen(cur().state)")
+    pg.fill("#moveInput", "8/8/8/8/8/8/8/4K3 w - - 0 1")
+    pg.click("#importBtn")
+    comprobar("un rey de cada color" in pg.inner_text("#toast") and pg.evaluate("Chess.toFen(cur().state)") == antes and pg.evaluate("Pgn.mainlineFrom(game.root).length") == 3,
+              "una FEN sin rey negro no se carga, se dice por qué y la partida abierta sigue en el tablero (antes se aceptaba)")
+    pg.fill("#moveInput", '[SetUp "1"]\n[FEN "8/8/8/8/8/8/8/4K3 w - - 0 1"]\n\n1. Kd2 *')
+    pg.click("#importBtn")
+    comprobar("No se ha cargado" in pg.inner_text("#importResult") and pg.evaluate("Pgn.mainlineFrom(game.root).length") == 3, "un PGN con una posición inicial imposible tampoco se carga")
+    # 11: el editor conserva la captura al paso y los contadores si no se toca nada
+    pg.fill("#moveInput", "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 42")
+    pg.click("#importBtn")
+    pg.evaluate("document.activeElement.blur()")
+    pg.click("#editPosBtn")
+    pg.click("#edApplyBtn")
+    r = pg.evaluate("({ fen: Chess.toFen(cur().state), ep: Chess.legal(cur().state).some(m => Chess.uci(m) === 'e5d6') })")
+    comprobar(r["fen"] == "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 42" and r["ep"], f"abrir el editor y aplicar sin tocar nada deja la misma posición, con la captura al paso e5d6 ({r['fen']})")
+    pg.click("#editPosBtn")
+    pg.evaluate("editor.state.b[Chess.sqIdx('a2')] = 'P'; editorChanged()")
+    pg.click("#edApplyBtn")
+    comprobar(pg.evaluate("Chess.toFen(cur().state)") == "4k3/8/8/3pP3/8/8/P7/4K3 w - - 0 42", "si se cambia una pieza, es un diagrama nuevo: sin casilla al paso y con el contador a cero")
+    # 07: tras «Completar el gráfico», el análisis completo vuelve a pedir la segunda mejor jugada
+    pg.fill("#moveInput", "1. e4 e5 2. Nf3 Nc6")
+    pg.click("#importBtn")
+    pg.evaluate("""window.__pedidas = []; window.__kind = Engine.kind; window.__analyse = Engine.analyse; Engine.kind = 'stockfish';
+      Engine.analyse = async (n, o) => { if (!o || o.purpose !== 'batch') return window.__analyse.call(Engine, n, o); window.__pedidas.push(o.multipv); const L = Chess.legal(n.state).slice(0, o.multipv);
+        return { best: Chess.uci(L[0]), movetime: o.movetime, purpose: o.purpose, lines: L.map((m, i) => ({ cp: 20 - 30 * i, depth: 15, pv: [Chess.uci(m)] })) }; }; 0""")
+    pg.evaluate("analyseGame({ quick: true })")
+    pg.wait_for_function("!ui.analysing", timeout=20000)
+    rapido = pg.evaluate("window.__pedidas.splice(0)")
+    pg.evaluate("analyseGame()")
+    pg.wait_for_function("!ui.analysing", timeout=20000)
+    completo = pg.evaluate("window.__pedidas.splice(0)")
+    comprobar(rapido and all(x == 1 for x in rapido) and len(completo) == 5 and all(x == 2 for x in completo) and pg.evaluate("Pgn.mainlineFrom(game.root).every(n => n.eval.second)"),
+              f"tras el gráfico rápido (una línea por posición), el análisis completo vuelve a pedir dos líneas ({len(completo)} posiciones; antes, ninguna)")
+    pg.evaluate("analyseGame()")
+    pg.wait_for_function("!ui.analysing", timeout=20000)
+    comprobar(pg.evaluate("window.__pedidas.length") == 0, "y si ya las tiene, no repite el cálculo")
+    # 08: si el motor no devuelve ninguna evaluación, se dice y se puede reintentar (antes, un error de JavaScript)
+    pg.fill("#moveInput", "1. d4 d5 2. c4")
+    pg.click("#importBtn")
+    pg.evaluate("Engine.analyse = async (n, o) => (o && o.purpose === 'batch' ? null : window.__analyse.call(Engine, n, o)); 0")
+    pg.click("#autoAnnotateBtn")
+    pg.wait_for_function("!ui.analysing", timeout=20000)
+    comprobar("No se ha podido juzgar ninguna jugada" in pg.inner_text("#analysisStatus") and "sin evaluar" in pg.inner_text("#analysisStatus") and not pg.is_disabled("#autoAnnotateBtn") and not errores,
+              "si el motor no devuelve evaluaciones, se dice cuántas posiciones faltan y se puede volver a pulsar, sin errores")
+    pg.evaluate("Engine.analyse = window.__analyse; Engine.kind = window.__kind")
+    pg.click("#autoAnnotateBtn")
+    pg.wait_for_function("document.getElementById('reportBox').classList.contains('show')", timeout=120000)
+    comprobar("completado" in pg.inner_text("#analysisStatus") and "sin evaluar" not in pg.inner_text("#analysisStatus"), "al reintentarlo con el motor de nuevo bien, el informe sale completo")
+    # 19: Maia-2 sólo se da por guardada si se guardó de verdad
+    pg.evaluate("window.__put = EngineCache.put; EngineCache.put = (k, v) => k === 'maia2-rapid-1' ? Promise.resolve(null) : window.__put.call(EngineCache, k, v)")
+    comprobar(pg.evaluate("MaiaRival.load()") and not pg.evaluate("maiaStored()") and not pg.evaluate("MaiaRival.stored"), "si el navegador no deja guardar Maia-2, se usa en esta sesión pero no se marca como guardada")
+    pg.click("#settingsBtn")
+    revelar(pg, "#maiaStatus")
+    comprobar("sólo en esta sesión" in pg.inner_text("#maiaStatus"), "y Ajustes avisa de que sin conexión no estará la próxima vez (antes decía «ya está en este navegador»)")
+    pg.evaluate("closeModals(); EngineCache.put = window.__put; 0")
+    comprobar(not errores, "sin errores de JavaScript" + (": " + "; ".join(errores) if errores else ""))
+    ctx.close()
 
 
 def prueba_v11(browser):
@@ -3876,7 +3958,7 @@ def main():
     with sync_playwright() as p:
         # WebGL por software (SwiftShader) para poder probar el tablero 3D sin tarjeta gráfica
         browser = p.chromium.launch(args=["--enable-unsafe-swiftshader"])
-        for prueba in (prueba_tablero_y_partidas, prueba_editor, prueba_biblioteca, prueba_ayuda_y_movil, prueba_v11, prueba_v12, prueba_v13, prueba_v14, prueba_cursos, prueba_versiones, prueba_guardar_al_salir, prueba_v1591_correcciones, prueba_versiones_partida, prueba_origen_evaluacion, prueba_recorrido_guiado, prueba_descriptiva, prueba_rutas, prueba_inyeccion_pgn, prueba_siguiente_paso, prueba_motivos, prueba_v153_distribucion, prueba_estructuras, prueba_memoria_entrenador, prueba_v157_actividad_y_ajustes, prueba_sin_ia, prueba_cdn_caida, prueba_sin_conexion_primera_vez, prueba_cambio_de_motor, prueba_v159_herramientas, prueba_motor_ayuda, prueba_entrenamiento_19, prueba_dia_a_dia, prueba_cpu_adaptativa, prueba_ayuda_contra_cpu, prueba_mis_repertorios, prueba_sorpresas_y_planes, prueba_tactil_y_tema, prueba_rival_humano, prueba_maia, prueba_rival_explorador_y_piensa, prueba_reloj_dos_jugadores_y_ventaja, prueba_filtros_avanzados, prueba_importar_curso, prueba_marcadores_y_velocidad, prueba_habla_con_tus_piezas, prueba_paquetes_de_problemas, prueba_sincronizacion, prueba_sincronizacion_android, prueba_tu_semana, prueba_geometria_y_ciegas, prueba_salir_del_entrenamiento, prueba_salir_movil, prueba_pantalla_completa, prueba_traer_partidas, prueba_que_hago_ahora, prueba_contrarreloj, prueba_colores_jugadas, prueba_ayudas_profesor, prueba_buscador, prueba_aperturas_explicadas, prueba_entrenador, prueba_velocidad_y_ordenes, prueba_tablero3d, prueba_lee_el_tablero, prueba_fiabilidad, prueba_stockfish19, prueba_sin_conexion):
+        for prueba in (prueba_tablero_y_partidas, prueba_auditoria_170, prueba_editor, prueba_biblioteca, prueba_ayuda_y_movil, prueba_v11, prueba_v12, prueba_v13, prueba_v14, prueba_cursos, prueba_versiones, prueba_guardar_al_salir, prueba_v1591_correcciones, prueba_versiones_partida, prueba_origen_evaluacion, prueba_recorrido_guiado, prueba_descriptiva, prueba_rutas, prueba_inyeccion_pgn, prueba_siguiente_paso, prueba_motivos, prueba_v153_distribucion, prueba_estructuras, prueba_memoria_entrenador, prueba_v157_actividad_y_ajustes, prueba_sin_ia, prueba_cdn_caida, prueba_sin_conexion_primera_vez, prueba_cambio_de_motor, prueba_v159_herramientas, prueba_motor_ayuda, prueba_entrenamiento_19, prueba_dia_a_dia, prueba_cpu_adaptativa, prueba_ayuda_contra_cpu, prueba_mis_repertorios, prueba_sorpresas_y_planes, prueba_tactil_y_tema, prueba_rival_humano, prueba_maia, prueba_rival_explorador_y_piensa, prueba_reloj_dos_jugadores_y_ventaja, prueba_filtros_avanzados, prueba_importar_curso, prueba_marcadores_y_velocidad, prueba_habla_con_tus_piezas, prueba_paquetes_de_problemas, prueba_sincronizacion, prueba_sincronizacion_android, prueba_tu_semana, prueba_geometria_y_ciegas, prueba_salir_del_entrenamiento, prueba_salir_movil, prueba_pantalla_completa, prueba_traer_partidas, prueba_que_hago_ahora, prueba_contrarreloj, prueba_colores_jugadas, prueba_ayudas_profesor, prueba_buscador, prueba_aperturas_explicadas, prueba_entrenador, prueba_velocidad_y_ordenes, prueba_tablero3d, prueba_lee_el_tablero, prueba_fiabilidad, prueba_stockfish19, prueba_sin_conexion):
             # Límite por prueba: si algo se queda esperando para siempre (una promesa que no se resuelve, un
             # navegador bloqueado), se detiene todo en minutos diciendo qué prueba fue, en vez de colgar la CI horas
             t0 = time.time()

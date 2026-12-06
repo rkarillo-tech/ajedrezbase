@@ -108,18 +108,30 @@ function clockTick() {
   if (clockLeft(Clock.turn) <= 0) { Clock.ms[Clock.turn] = 0; clockFlag(Clock.turn); return; }
   renderClocks();
 }
-/* ¿Puede dar mate el bando c con lo que le queda? (rey solo o rey y una pieza menor: no) */
+/* ¿Puede dar mate el bando c con alguna serie de jugadas legales? (FIDE 6.9: si cae la bandera del otro y la hay, gana c).
+   1.70.1: también cuentan las piezas del rival, que pueden quitarle casillas a su propio rey: con rey y alfil contra rey y
+   peones hay mate posible (antes se daban tablas). No se puede con rey solo; con rey y caballo contra rey solo; ni con
+   alfiles todos del mismo color si el rival sólo tiene rey y alfiles de ese color. */
 function hasMatingMaterial(s, c) {
-  let minors = 0;
+  const mine = { n: 0, b: [0, 0] }, theirs = { other: 0, n: 0, b: [0, 0] };
   for (let i = 0; i < 128; i++) {
     if (i & 0x88) { i += 7; continue; }
     const p = s.b[i];
-    if (p === "." || Chess.color(p) !== c) continue;
-    const t = p.toLowerCase();
-    if (t === "p" || t === "r" || t === "q") return true;
-    if (t === "n" || t === "b") minors++;
+    if (p === "." || p.toLowerCase() === "k") continue;
+    const t = p.toLowerCase(), sq = ((i >> 4) + (i & 7)) & 1;
+    if (Chess.color(p) === c) {
+      if (t === "p" || t === "r" || t === "q") return true;
+      if (t === "n") mine.n++; else mine.b[sq]++;
+    } else if (t === "b") theirs.b[sq]++;
+    else if (t === "n") theirs.n++;
+    else theirs.other++;
   }
-  return minors >= 2;
+  const myB = mine.b[0] + mine.b[1], theirAny = theirs.other + theirs.n + theirs.b[0] + theirs.b[1];
+  if (!mine.n && !myB) return false;
+  if (mine.n >= 2 || (mine.n && myB) || (mine.b[0] && mine.b[1])) return true;
+  if (mine.n) return theirAny > 0;   // un caballo: hace falta algo del rival que tape una casilla
+  const col = mine.b[0] ? 0 : 1;     // alfiles de un solo color: hace falta un peón, caballo, torre, dama o alfil del otro color
+  return theirs.other + theirs.n + theirs.b[1 - col] > 0;
 }
 function clockFlag(c) {
   Clock.running = false;
