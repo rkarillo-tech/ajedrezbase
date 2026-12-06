@@ -235,7 +235,9 @@ async function analyseGame(opts = {}) {
     const n = nodes[i];
     const term = terminalEval(n);
     if (term) n.eval = term;
-    else if (!(n.eval && n.eval.source !== "pgn" && (n.eval.depth || 0) >= minDepth && (quick || n.eval.second !== undefined || Engine.kind !== "stockfish"))) {
+    // 1.70.1: el análisis completo necesita la segunda mejor jugada (jugada única, comparar candidatas). La del gráfico
+    // rápido no la tiene (second: null): antes se daba por buena y no se volvía a calcular
+    else if (!(n.eval && n.eval.source !== "pgn" && (n.eval.depth || 0) >= minDepth && (quick || n.eval.second || Engine.kind !== "stockfish" || Chess.legal(n.state).length < 2))) {
       const ask = () => Engine.analyse(n, quick
         ? { purpose: "batch", movetime: Math.min(300, +settings.analysisMs), multipv: 1 }
         : { purpose: "batch", movetime: +settings.analysisMs, multipv: Engine.kind === "stockfish" ? 2 : 1 });
@@ -256,11 +258,20 @@ async function analyseGame(opts = {}) {
   $("analysisProgress").classList.remove("show");
   bar.style.width = "0";
   if (cancelled) { $("analysisStatus").textContent = "Análisis detenido. Las evaluaciones obtenidas se conservan."; flowAnalysisCancelled(); render(); return; }
-  if (quick) { flowAnalysisCancelled(); $("analysisStatus").textContent = "📈 Gráfico completado. Para marcar errores y redactar comentarios usa «🤖 Analizar y comentar»."; if (ui.libId) markDirty(); render(); return; }
+  // 1.70.1: si el motor no respondió en alguna posición, se dice cuántas faltan; al volver a pulsar sólo se calculan esas
+  const pending = nodes.filter(n => !n.eval).length;
+  const pendTxt = pending ? ` Quedan ${pending === 1 ? "1 posición" : pending + " posiciones"} sin evaluar (el motor no respondió): vuelve a pulsar «${quick ? "📈 Completar el gráfico" : "🤖 Analizar y comentar"}» para completarlas; lo ya calculado se aprovecha.` : "";
+  if (quick) { flowAnalysisCancelled(); $("analysisStatus").textContent = (pending ? "📈 Gráfico completado en parte." : "📈 Gráfico completado. Para marcar errores y redactar comentarios usa «🤖 Analizar y comentar».") + pendTxt; if (ui.libId) markDirty(); render(); return; }
   renderReportTable(annotateNodes(nodes));
   $("repWName").textContent = game.headers.White || "Blancas";
   $("repBName").textContent = game.headers.Black || "Negras";
   ui.report = buildGameReport(nodes);
+  if (!ui.report) {   // ninguna jugada se pudo juzgar: antes, un error de JavaScript y el informe sin aparecer
+    flowAnalysisCancelled();
+    $("analysisStatus").textContent = `⚠ No se ha podido juzgar ninguna jugada: el motor no ha devuelto evaluaciones.${pendTxt || " Vuelve a pulsar «🤖 Analizar y comentar» para intentarlo otra vez."}`;
+    render();
+    return;
+  }
   const change = engine0 && Engine.name !== engine0 ? `El motor cambió durante el análisis: de ${engine0} a ${Engine.name}${Engine.note ? ` (${Engine.note})` : ""}.` : "";
   ui.report.prov = analysisProvenance(nodes, fresh, change);
   ui.reportRun = { fresh, change, variation: !!opts.variation };
@@ -268,7 +279,7 @@ async function analyseGame(opts = {}) {
   if (!opts.variation) { game.analysis = analysisSummary(ui.report, game.root, "motor"); game.analysis.prov = ui.report.prov.text; }
   renderGameReport();
   $("reportBox").classList.add("show");
-  $("analysisStatus").textContent = `✔ Análisis ${opts.variation ? "de la variante " : ""}completado con ${Engine.name} en ${Math.round((Date.now() - t0) / 1000)} s. Se han marcado y comentado las jugadas críticas.`;
+  $("analysisStatus").textContent = `✔ Análisis ${opts.variation ? "de la variante " : ""}completado con ${Engine.name} en ${Math.round((Date.now() - t0) / 1000)} s. Se han marcado y comentado las jugadas críticas.${pendTxt}`;
   flowAnalysed();
   markDirty();
   render();
@@ -311,7 +322,7 @@ async function deepAnalyse(n) {
   if (ui.report && ui.reportRun && nodes && nodes.includes(n)) {
     ui.reportRun.fresh.add(p); ui.reportRun.fresh.add(n);
     renderReportTable(annotateNodes(nodes));
-    ui.report = buildGameReport(nodes);
+    ui.report = buildGameReport(nodes) || ui.report;
     ui.report.prov = analysisProvenance(nodes, ui.reportRun.fresh, ui.reportRun.change);
     if (!ui.reportRun.variation) { game.analysis = analysisSummary(ui.report, game.root, "motor"); game.analysis.prov = ui.report.prov.text; }
     renderGameReport();
@@ -344,6 +355,7 @@ function showStoredReport() {
   $("repWName").textContent = game.headers.White || "Blancas";
   $("repBName").textContent = game.headers.Black || "Negras";
   ui.report = buildGameReport(nodes);
+  if (!ui.report) return false;
   const saved = game.analysis && game.analysis.prov;
   ui.report.prov = saved ? { text: saved + " (análisis guardado con la partida)", mixed: false, change: "" } : analysisProvenance(nodes, new Set());
   ui.reportRun = { fresh: new Set(), change: "", variation: false };

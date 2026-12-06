@@ -71,9 +71,13 @@ rueda del ratón sobre el tablero para avanzar y retroceder.
 La biblioteca depende del navegador y de la dirección: no es la misma en la versión web que en el archivo descargado.
 Para pasarla de un sitio a otro, usa **⬇ Copia de seguridad** y **⬆ Restaurar copia** (llevan también el progreso y los ajustes).
 
-**¿Puedo tener lo mismo en el ordenador y en el móvil?** Sí. En ⚙ Ajustes → «🔄 Sincronizar entre dispositivos» vinculas un archivo `.json`
-de tu carpeta de Google Drive, OneDrive o Dropbox, y haces lo mismo en los demás dispositivos: cada cambio se guarda ahí y se combina solo
-(Chrome y Edge, en ordenador y Android). En otros navegadores, pasa la copia de seguridad: al restaurarla se combina igual.
+**¿Puedo tener lo mismo en el ordenador y en el móvil?** Sí, de dos maneras:
+
+| Navegador | Cómo | Qué hace falta |
+| --- | --- | --- |
+| Chrome y Edge para ordenador | ⚙ Ajustes → «🔄 Sincronizar entre dispositivos»: vinculas un archivo `.json` de tu carpeta de Google Drive, OneDrive o Dropbox | La aplicación de Drive (u otra) para escritorio, que mantiene la carpeta al día. Cada cambio se guarda solo |
+| Chrome reciente para Android | Lo mismo, pero sólo con **📂 Usar un archivo que ya existe** si no deja crear uno (el de otro dispositivo o una copia guardada en Drive) | Al volver a abrir la aplicación suele pedir que autorices el archivo otra vez |
+| Edge, Firefox y Samsung Internet para Android; Firefox; Safari; iPhone y iPad | A mano: **📤 Enviar copia** (o ⬇ Guardar copia) a Drive y, en el otro dispositivo, **⬆ Restaurar copia** | Nada: al restaurar se combina igual que la sincronización |
 
 **¿Se guarda todo lo que importo?** No. Importar o abrir un `.pgn` no guarda nada; sólo lo que guardas con 💾.
 En **📚 Biblioteca** tienes un medidor de lo que ocupa todo.
@@ -83,7 +87,8 @@ poner tu nombre tal como sale en las partidas). La precisión y los errores sale
 de Lichess cuentan directamente, y el resto se analiza con el botón **🤖 Analizarlas ahora**.
 
 **¿Necesito internet?** Instalada desde la versión web, no: la aplicación y Stockfish quedan guardados. Con el archivo descargado, tampoco a partir de la primera vez que Stockfish 19 cargue con conexión: se guarda una copia en el navegador.
-Sólo necesitan conexión el explorador de Lichess, la evaluación en la nube y las tablas Syzygy.
+Hace falta conexión **la primera vez** para lo que se descarga aparte: la red Maia-2 del rival humano (28 MB), los paquetes de problemas y el tablero en 3D. Después quedan en el navegador y funcionan sin conexión (en ⚙ Ajustes se ve si están).
+Siempre necesitan conexión el explorador de Lichess, la evaluación en la nube, las tablas Syzygy y traer tus partidas de Lichess o Chess.com.
 
 **El explorador de aperturas dice que falta un token.** Lichess exige ahora un token personal gratuito.
 Créalo **sin marcar ningún permiso** en [lichess.org › API access tokens](https://lichess.org/account/oauth/token/create?description=AjedrezBase)

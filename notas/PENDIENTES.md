@@ -78,6 +78,24 @@ La IA local (Ollama) se equivocaba al explicar posiciones (piezas que no atacaba
 - **H3**. Quedan por probar en dispositivos reales: Chrome para Android con un archivo de Google Drive (escritura y permiso al volver a abrir) y el menú Compartir de Edge para Android. Las pruebas automáticas simulan los dos navegadores.
 - **H4**. Ideas para más adelante con Maia-2: avisar en el informe de la partida cuando una jugada tuya es «muy humana pero mala» (la red la daba muy probable y Stockfish la castiga), y elegir el Elo del rival a partir de tus partidas.
 
+## I. Auditoría externa de la 1.70.0 (6/12/2026)
+
+26 hallazgos; se comprobaron contra el código y 18 eran ciertos (6 reproducidos). Los 12 fallos baratos se corrigieron en la 1.70.1 con pruebas (`prueba_auditoria_170`, «Auditoría de la 1.70.0» en `test_reglas.js` y «Bandera caída» en `test_logica.js`). La numeración es la del informe.
+
+- ✅ **I04, I05, I07, I08, I09, I10, I11, I12, I18, I19, I20, I26** (1.70.1). Partidas sin cabeceras separadas por su resultado; relojes que exportaban «0:04:60.0» y `[%emt]` perdido; el análisis completo no volvía a pedir la segunda mejor jugada tras el gráfico rápido; error de JavaScript si el motor no devolvía evaluaciones; `[%eval #0]` leído como victoria negra; «Cargar FEN» y la cabecera FEN aceptaban posiciones imposibles; el editor borraba la captura al paso y los contadores; bandera caída con rey y alfil contra rey y peones (FIDE 6.9); buscar una posición fallaba con «e3» frente a «-»; Maia-2 marcada como guardada aunque no lo estuviera; el service worker enseñaba la página de error en un 503; README desfasado (sincronización en Android, qué necesita conexión).
+- **I02**. Misma partida editada en dos dispositivos antes de sincronizar: hoy gana la modificada más tarde y la otra edición se pierde. Guardar la que pierde en el historial de versiones de la partida (1.60), sin preguntar. El caso de fechas idénticas es casi imposible.
+- **I03**. Progreso del entrenamiento entre dispositivos: dos sesiones del mismo día en dispositivos distintos cuentan como una (se toma el máximo de los contadores). Guardar los intentos con un identificador y sumarlos.
+- **I16**. Tercera pista del entrenador: siempre dice «busca un jaque, una captura o una amenaza», aunque la solución sea tranquila o defensiva. Elegir el texto según el motivo detectado (`29-motivos.js`).
+- **I24**. Fijar la versión de Playwright en la CI; valorar un grupo corto de pruebas en Firefox y WebKit (importar, guardar, recargar, sin conexión y copia manual).
+- **I15**. El gráfico de evaluación siempre usa la línea principal: opción «Variante actual» para el gráfico, su cursor y los clics.
+- **I23**. Comprobar la integridad de lo descargado: huella SHA-256 de `assets/maia/maia2-rapid.bin` publicada al construir y comprobada antes de guardarla (hoy sólo se mira la cabecera «MAIA2W»); quizá también los motores.
+- **I17**. Tablero con teclado y lector de pantalla: es **B6**.
+- **I21, I22**. Rendimiento con estudios de miles de nodos y colecciones grandes (lectura en un Worker, con progreso y cancelación): es **D5**. Medir antes de cambiar nada.
+- **I01**. Migración de la base antigua anotada (`migrateLegacy`): sólo afecta a datos de versiones muy antiguas, ya migrados. Baja prioridad.
+- **I13**. Tablas reclamables (3 repeticiones, 50 jugadas) frente a automáticas (5 y 75): en una aplicación de estudio el cierre automático es lo esperable; como mucho, un ajuste «reglas de torneo».
+- **I14**. Primera sesión con tres acciones principales y el modo básico: es opinión; ya hay «🧭 Guíame» y el modo básico. Revisar sólo si alguien se pierde.
+- **I25**. Reorganizar los módulos de `src/app/`: coste alto y beneficio difuso; no se hace.
+
 ## Orden previsto
 
 1. ✅ 1.52.1: A1 y A2.
@@ -95,5 +113,6 @@ La IA local (Ollama) se equivocaba al explicar posiciones (piezas que no atacaba
 13. ✅ 1.65.0: F2, F3 y D4 (con una prueba).
 14. ✅ 1.66.0: G1 · ✅ 1.67.0: G2 · ✅ 1.68.0: G3.
 15. ✅ 1.69.0: D3.
-16. ✅ 1.70.0: H1 y H2.
-17. Después: B6, B7, D5 y H3 según haga falta. D1 queda pendiente de que lo revise una persona.
+16. ✅ 1.70.0: H1 y H2 · ✅ 1.70.1: los 12 fallos de la auditoría (I).
+17. Siguiente: I02 e I03 (sincronización), I16 e I24.
+18. Después: B6 (I17), B7, D5 (I21, I22), H3, I15 e I23 según haga falta. D1 queda pendiente de que lo revise una persona.

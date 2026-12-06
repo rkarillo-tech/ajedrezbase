@@ -84,13 +84,17 @@ self.addEventListener("fetch", event => {
   }
 
   if (req.mode === "navigate") {
+    // 1.70.1: si el servidor falla un momento (5xx), se abre la copia guardada en vez de su página de error; y la copia
+    // nueva se termina de guardar antes de dar el evento por acabado (waitUntil)
+    const saved = async () => (await caches.match("index.html")) || (await caches.match("./"));
     event.respondWith((async () => {
       try {
         const res = await fetch(req);
-        if (res.ok) { const cache = await caches.open(CACHE); cache.put("index.html", res.clone()); }
+        if (res.ok) { const copy = res.clone(); event.waitUntil(caches.open(CACHE).then(c => c.put("index.html", copy))); return res; }
+        if (res.status >= 500) return (await saved()) || res;
         return res;
       } catch (e) {
-        return (await caches.match("index.html")) || (await caches.match("./")) || Response.error();
+        return (await saved()) || Response.error();
       }
     })());
     return;
@@ -100,7 +104,7 @@ self.addEventListener("fetch", event => {
     const hit = await caches.match(req, { ignoreSearch: url.pathname.endsWith("sf-worker.js") });
     if (hit) return hit;
     const res = await fetch(req);
-    if (res.ok) { const cache = await caches.open(CACHE); cache.put(req, res.clone()); }
+    if (res.ok) { const copy = res.clone(); event.waitUntil(caches.open(CACHE).then(c => c.put(req, copy))); }
     return res;
   })());
 });
