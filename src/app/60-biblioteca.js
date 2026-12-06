@@ -361,7 +361,7 @@ function openVersions() {
   if (ui.dirty) saveToLibrary({ silent: true });
   const list = versionsOf(rec);
   const box = $("versionsList");
-  box.innerHTML = list.map((v, i) => `<div class="version-row"><span class="version-what">${v.kind === "orig" ? "📜 <b>Original</b>" : `🕘 Versión ${v.n}`} · ${esc(fmtWhen(v.t))}<br><span class="small">${esc(v.title || rec.title)}${v.plies != null ? ` · ${v.plies} medias jugadas` : ""}</span></span>
+  box.innerHTML = list.map((v, i) => `<div class="version-row"><span class="version-what">${v.kind === "orig" ? "📜 <b>Original</b>" : `🕘 Versión ${v.n}`} · ${esc(fmtWhen(v.t))}${v.sync === 2 ? ` · <span title="Al restaurar una copia de seguridad, quedó la edición más reciente y esta otra se guardó aquí">📦 sustituida al restaurar una copia</span>` : v.sync ? ` · <span title="La misma partida se cambió en dos dispositivos: ganó la edición más reciente y esta otra se guardó aquí">🔀 sustituida al sincronizar</span>` : ""}<br><span class="small">${esc(v.title || rec.title)}${v.plies != null ? ` · ${v.plies} medias jugadas` : ""}</span></span>
       <button class="sm-btn" data-open="${i}" title="Abre esta versión en el tablero como una partida nueva, sin guardar">👁 Abrir como copia</button>
       <button class="sm-btn warn-btn" data-restore="${i}" title="Vuelve a esta versión (la actual se guarda en el historial)">↺ Restaurar</button></div>`).join("")
     + `<div class="version-row"><span class="version-what">✏ <b>Actual</b> · ${esc(fmtWhen(rec.updated))}<br><span class="small">${esc(rec.title)} · ${rec.plies} medias jugadas</span></span></div>`;

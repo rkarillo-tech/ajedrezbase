@@ -2,9 +2,11 @@
 """Pruebas de extremo a extremo de AjedrezBase con Playwright.
 
 Uso:
-    python3 -m pip install playwright
+    python3 -m pip install -r tests/requirements.txt     (la versión de Playwright que usa la integración continua)
     python3 -m playwright install chromium
     python3 tests/test_app.py        (construye antes index.html con build.py)
+    python3 tests/test_app.py --navegadores firefox,webkit
+        (sólo lo esencial en esos navegadores; antes: python3 -m playwright install firefox webkit)
 
 Las conexiones a Lichess y a los CDN de Stockfish se bloquean para que las pruebas no dependan
 de la red: se usa el motor interno, que es el respaldo sin conexión.
@@ -380,6 +382,112 @@ def prueba_sin_conexion(browser):
     finally:
         ctx.close()
         srv.shutdown()
+
+
+def prueba_navegadores(browser):
+    """1.71 (I24): lo esencial, en cualquier navegador. Con «--navegadores» se ejecuta sola en Firefox y WebKit (Safari)."""
+    print(f"Lo esencial en {browser.browser_type.name}: importar, guardar, recargar, copia manual y sin conexión")
+    import tempfile
+
+    class Silencioso(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Silencioso, directory=str(ROOT)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    vivo = {"si": True}
+
+    def apagar():
+        if vivo["si"]:
+            vivo["si"] = False
+            srv.shutdown()
+            srv.server_close()
+
+    # Sin rutas de Playwright (en Firefox y WebKit no conviven bien con el service worker) y con el motor interno:
+    # aquí se prueba lo esencial, no la carga de Stockfish desde los CDN (eso lo prueba la suite en Chromium)
+    def contexto_limpio():
+        c = browser.new_context(viewport={"width": 1400, "height": 1000})
+        c.add_init_script("if (!localStorage.getItem('ajedrezSettings')) localStorage.setItem('ajedrezSettings', JSON.stringify({ engine: 'internal' }))")
+        return c
+    ctx = contexto_limpio()
+    ctx2 = None
+    try:
+        pg, errores = nueva_pagina(ctx, url)
+        pg.fill("#moveInput", PGN_SERBIA)
+        pg.click("#importBtn")
+        comprobar(pg.evaluate("Pgn.mainlineFrom(game.root).length") == 92 and pg.locator("#board .square").count() == 64 and "Cf6" in pg.inner_text("#moves"),
+                  "importa un PGN con variantes y lo enseña en el tablero y en la lista de jugadas")
+        pg.click("#saveGame")
+        pg.wait_for_function("Lib.games.size === 1 && !ui.dirty", timeout=10000)
+        pg.reload()
+        pg.wait_for_function("typeof Lib !== 'undefined' && Lib.ready", timeout=20000)
+        comprobar(pg.evaluate("Lib.games.size === 1 && [...Lib.games.values()][0].plies === 92 && [...Lib.games.values()][0].white.startsWith('Irizanin')"),
+                  "la partida guardada sigue en la biblioteca al recargar (IndexedDB)")
+        comprobar(pg.evaluate("syncState") in ("unsupported", "none"), f"la sincronización se ofrece sólo donde se puede (aquí: {pg.evaluate('syncState')})")
+        with pg.expect_download() as dl:
+            pg.evaluate("$('libBackup').click()")
+        copia = pathlib.Path(tempfile.mkdtemp()) / "copia.json"
+        dl.value.save_as(str(copia))
+        datos = json.loads(copia.read_text(encoding="utf-8"))
+        comprobar(datos.get("app") == "AjedrezBase" and len(datos.get("games", [])) == 1, "«⬇ Copia de seguridad» descarga un archivo con la biblioteca")
+        ctx2 = contexto_limpio()
+        pg2, err2 = nueva_pagina(ctx2, url)
+        pg2.set_input_files("#jsonFileInput", str(copia))
+        pg2.wait_for_function("Lib.games.size === 1", timeout=10000)
+        comprobar("Copia restaurada" in pg2.inner_text("#toast") and pg2.evaluate("[...Lib.games.values()][0].plies") == 92, "y en otro navegador vacío «⬆ Restaurar copia» la recupera")
+        # Sin conexión: el servidor deja de responder (como al perder la red; el «modo sin conexión» de Playwright en
+        # Firefox no pasa por el service worker) y la aplicación se abre con la copia que guardó el service worker
+        pg.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller", timeout=20000)
+        apagar()
+        pg.reload()
+        pg.wait_for_function("typeof Lib !== 'undefined' && Lib.ready", timeout=20000)
+        comprobar(pg.locator("#board .square").count() == 64 and pg.evaluate("Lib.games.size") == 1, "sin conexión se abre igual, con la biblioteca")
+        comprobar(not errores and not err2, "sin errores de JavaScript" + (": " + "; ".join(errores + err2) if errores or err2 else ""))
+    finally:
+        ctx.close()
+        if ctx2:
+            ctx2.close()
+        apagar()
+
+
+def prueba_grafico_variante(browser):
+    print("El gráfico de evaluación sigue la variante que estás viendo (1.71)")
+    ctx = contexto(browser)
+    pg, errores = nueva_pagina(ctx)
+    pg.wait_for_function("Engine.ready", timeout=20000)
+    pgn = ("1. e4 {[%eval 0.3]} e5 {[%eval 0.3]} 2. Nf3 {[%eval 0.3]} (2. Qh5 {[%eval 0.0]} Nc6 {[%eval 0.1]} 3. Bc4 {[%eval -0.2]} g6 {[%eval 0.5]} "
+           "4. Qf3 {[%eval 0.0]} Nf6 {[%eval 0.2]}) 2... Nc6 {[%eval 0.3]} 3. Bb5 {[%eval 0.3]} a6 {[%eval 0.3]} *")
+    pg.fill("#moveInput", pgn)
+    pg.click("#importBtn")
+    pg.evaluate("document.activeElement.blur(); settings.chartVar = false; ui.chartLine = null; goTo(Pgn.mainlineFrom(game.root)[1].children[1].children[0].children[0])")   # 3. Ac4 de la variante
+    cursor = "(() => { const l = [...$('evalChartSvg').querySelectorAll('line')].find(x => x.getAttribute('stroke') === '#ffa726'); return l ? +l.getAttribute('x1') : null; })()"
+    comprobar(pg.inner_text("#chartLineSlot") == "━ Línea principal" and pg.evaluate("chartLine().length") == 7 and pg.evaluate(cursor) == 200,
+              "por defecto, la línea principal: en una variante, el cursor marca dónde se separa (y hay un botón para cambiarlo)")
+    pg.click("#chartLineSlot [data-chartline]")
+    comprobar(pg.evaluate("settings.chartVar") is True and pg.inner_text("#chartLineSlot") == "〰 Variante actual" and pg.evaluate("chartLine().length") == 9
+              and pg.evaluate(cursor) == 375 and 'fill="#7c4dff"' in pg.inner_html("#evalChartSvg") and "variante que estás viendo" in pg.get_attribute("#evalChartWrap", "title"),
+              "con «〰 Variante actual», el gráfico es el de la variante, con el cursor en la jugada y la parte de la variante sombreada")
+    caja = pg.locator("#evalChartWrap").bounding_box()
+    pg.mouse.click(caja["x"] + caja["width"] - 2, caja["y"] + caja["height"] / 2)
+    comprobar(pg.evaluate("cur().san") == "Nf6" and not pg.evaluate("Pgn.isMainline(cur())"), "un clic en el gráfico salta a esa jugada de la variante")
+    pg.evaluate("goTo(Pgn.mainlineFrom(game.root)[0])")
+    comprobar(pg.evaluate("chartLine().length") == 9, "al volver atrás, antes de donde se separa, el gráfico sigue en la variante")
+    pg.evaluate("goTo(Pgn.mainlineFrom(game.root)[3])")
+    comprobar(pg.evaluate("chartLine().length") == 7 and 'fill="#7c4dff"' not in pg.inner_html("#evalChartSvg"), "en una jugada de la línea principal después de la variante, vuelve a la principal")
+    # Una variante sin evaluar: «📈 Completar gráfico» evalúa esa variante, no la línea principal
+    pg.fill("#moveInput", "1. e4 e5 2. Nf3 (2. Qh5 Nc6 3. Bc4 Nf6) 2... Nc6 3. Bb5 *")
+    pg.click("#importBtn")
+    pg.evaluate("document.activeElement.blur(); goTo(Pgn.mainlineFrom(game.root)[1].children[1].children[0])")
+    comprobar("de la variante pendiente: 0 de 7" in pg.inner_text("#chartMsg") and pg.locator("#chartMsg [data-chartline]").count() == 1,
+              "una variante sin evaluar: el gráfico de la variante está pendiente (y se puede volver a la principal desde ahí)")
+    pg.click("#chartMsg [data-complete]")
+    pg.wait_for_function("!ui.analysing", timeout=60000)
+    comprobar(pg.evaluate("chartLine().every(n => n.eval || n === game.root)") and pg.evaluate("!Pgn.mainlineFrom(game.root)[3].eval") and pg.is_hidden("#chartMsg"),
+              "«📈 Completar gráfico» evalúa la variante (y no la línea principal)")
+    pg.click("#chartLineSlot [data-chartline]")
+    comprobar(pg.evaluate("settings.chartVar") is False and pg.evaluate("LS.get('ajedrezSettings', {}).chartVar") is False, "se vuelve a la línea principal y queda recordado")
+    comprobar(not errores, "sin errores de JavaScript" + (": " + "; ".join(errores) if errores else ""))
+    ctx.close()
 
 
 def prueba_auditoria_170(browser):
@@ -1815,6 +1923,27 @@ def prueba_sincronizacion(browser):
         pg.wait_for_function("!syncBusy && !syncTimer && !syncDirty", timeout=10000)
     al_dia(A); al_dia(B); al_dia(A)
     comprobar(titulos(A) == ["Tres", "Uno"] and titulos(B) == ["Tres", "Uno"] and len(_json.loads(archivo["txt"])["games"]) == 2, "la misma partida guardada en los dos queda una sola vez")
+    # 1.71: la misma partida cambiada en los dos antes de sincronizar. Gana la última y la otra queda en 🕘 Versiones
+    editar = """async (pgn) => { const r = [...Lib.games.values()].find(x => x.title === 'Uno'); openLibGame(r.id);
+      setGame(Pgn.parseGame(pgn).game, { noConfirm: true, libId: r.id, name: r.title }); ui.dirty = true; await saveToLibrary({ silent: true, force: true }); }"""
+    A.evaluate(editar, "1. e4 e5 2. Nf3 Nc6 3. Bb5 {En el ordenador} *")
+    A.wait_for_function("!syncBusy && !syncTimer && !syncDirty", timeout=10000)
+    B.evaluate(editar, "1. e4 e5 2. Nf3 Nc6 3. Bc4 {En el móvil} *")
+    B.wait_for_function("!syncBusy && !syncTimer && !syncDirty", timeout=10000)
+    comprobar("en los dos dispositivos" in B.inner_text(".toast") and "Versiones" in B.inner_text(".toast"), "al combinar se avisa de que la misma partida se cambió en los dos")
+    uno = "[...Lib.games.values()].find(x => x.title === 'Uno')"
+    comprobar("Bc4" in B.evaluate(uno + ".pgn") and B.evaluate(uno + ".versions.some(v => v.sync && v.pgn.includes('Bb5'))"), "gana la edición más reciente y la otra pasa al historial de versiones")
+    al_dia(A)
+    comprobar("Bc4" in A.evaluate(uno + ".pgn") and "no se pierde" in A.inner_text(".toast"), "el dispositivo cuya edición perdió recibe la otra y se le dice que la suya sigue en 🕘 Versiones")
+    A.click("#versionsBtn")
+    filas = A.locator("#versionsList .version-row")
+    comprobar(filas.count() == 3 and "sustituida al sincronizar" in A.inner_text("#versionsList") and "Original" in A.inner_text("#versionsList"), "en 🕘 Versiones: el original, la edición sustituida (marcada) y la actual")
+    A.locator("#versionsList [data-open]").nth(1).click()
+    comprobar("Bb5" in A.evaluate("Pgn.exportPgn(game)") and A.evaluate("ui.libId") is None, "la edición sustituida se puede abrir como copia")
+    n = len(escrituras)
+    for pg in (A, B, A):
+        pg.evaluate("syncNow({ force: true })"); pg.wait_for_function("!syncBusy", timeout=10000)
+    comprobar(len(escrituras) == n, "después, nadie vuelve a escribir el archivo")
     # Ajustes: viajan, salvo los propios de cada dispositivo
     B.evaluate("settings.token = 'lip_secreto'; saveSettings()")
     B.click("#settingsBtn"); revelar(B, "#themeSelect"); B.select_option("#themeSelect", "coral"); B.keyboard.press("Escape")
@@ -3955,10 +4084,29 @@ def main():
     # index.html no se guarda en el repositorio: se construye ahora para no probar uno viejo
     import subprocess
     subprocess.run([sys.executable, str(ROOT / "build.py")], check=True)
+    # 1.71: «--navegadores firefox,webkit» prueba sólo lo esencial (prueba_navegadores) en esos navegadores
+    if "--navegadores" in sys.argv:
+        i = sys.argv.index("--navegadores")
+        nombres = (sys.argv[i + 1] if len(sys.argv) > i + 1 else "firefox,webkit").split(",")
+        with sync_playwright() as p:
+            for nombre in nombres:
+                browser = getattr(p, nombre).launch()
+                print(f"{nombre} {browser.version}", flush=True)
+                try:
+                    prueba_navegadores(browser)
+                except Exception:
+                    traceback.print_exc()
+                    comprobar(False, f"prueba_navegadores en {nombre} terminó con una excepción")
+                browser.close()
+        if fallos:
+            print(f"\n{len(fallos)} prueba(s) fallida(s)")
+            sys.exit(1)
+        print(f"\nLo esencial funciona en {', '.join(nombres)}.")
+        return
     with sync_playwright() as p:
         # WebGL por software (SwiftShader) para poder probar el tablero 3D sin tarjeta gráfica
         browser = p.chromium.launch(args=["--enable-unsafe-swiftshader"])
-        for prueba in (prueba_tablero_y_partidas, prueba_auditoria_170, prueba_editor, prueba_biblioteca, prueba_ayuda_y_movil, prueba_v11, prueba_v12, prueba_v13, prueba_v14, prueba_cursos, prueba_versiones, prueba_guardar_al_salir, prueba_v1591_correcciones, prueba_versiones_partida, prueba_origen_evaluacion, prueba_recorrido_guiado, prueba_descriptiva, prueba_rutas, prueba_inyeccion_pgn, prueba_siguiente_paso, prueba_motivos, prueba_v153_distribucion, prueba_estructuras, prueba_memoria_entrenador, prueba_v157_actividad_y_ajustes, prueba_sin_ia, prueba_cdn_caida, prueba_sin_conexion_primera_vez, prueba_cambio_de_motor, prueba_v159_herramientas, prueba_motor_ayuda, prueba_entrenamiento_19, prueba_dia_a_dia, prueba_cpu_adaptativa, prueba_ayuda_contra_cpu, prueba_mis_repertorios, prueba_sorpresas_y_planes, prueba_tactil_y_tema, prueba_rival_humano, prueba_maia, prueba_rival_explorador_y_piensa, prueba_reloj_dos_jugadores_y_ventaja, prueba_filtros_avanzados, prueba_importar_curso, prueba_marcadores_y_velocidad, prueba_habla_con_tus_piezas, prueba_paquetes_de_problemas, prueba_sincronizacion, prueba_sincronizacion_android, prueba_tu_semana, prueba_geometria_y_ciegas, prueba_salir_del_entrenamiento, prueba_salir_movil, prueba_pantalla_completa, prueba_traer_partidas, prueba_que_hago_ahora, prueba_contrarreloj, prueba_colores_jugadas, prueba_ayudas_profesor, prueba_buscador, prueba_aperturas_explicadas, prueba_entrenador, prueba_velocidad_y_ordenes, prueba_tablero3d, prueba_lee_el_tablero, prueba_fiabilidad, prueba_stockfish19, prueba_sin_conexion):
+        for prueba in (prueba_tablero_y_partidas, prueba_auditoria_170, prueba_grafico_variante, prueba_editor, prueba_biblioteca, prueba_ayuda_y_movil, prueba_v11, prueba_v12, prueba_v13, prueba_v14, prueba_cursos, prueba_versiones, prueba_guardar_al_salir, prueba_v1591_correcciones, prueba_versiones_partida, prueba_origen_evaluacion, prueba_recorrido_guiado, prueba_descriptiva, prueba_rutas, prueba_inyeccion_pgn, prueba_siguiente_paso, prueba_motivos, prueba_v153_distribucion, prueba_estructuras, prueba_memoria_entrenador, prueba_v157_actividad_y_ajustes, prueba_sin_ia, prueba_cdn_caida, prueba_sin_conexion_primera_vez, prueba_cambio_de_motor, prueba_v159_herramientas, prueba_motor_ayuda, prueba_entrenamiento_19, prueba_dia_a_dia, prueba_cpu_adaptativa, prueba_ayuda_contra_cpu, prueba_mis_repertorios, prueba_sorpresas_y_planes, prueba_tactil_y_tema, prueba_rival_humano, prueba_maia, prueba_rival_explorador_y_piensa, prueba_reloj_dos_jugadores_y_ventaja, prueba_filtros_avanzados, prueba_importar_curso, prueba_marcadores_y_velocidad, prueba_habla_con_tus_piezas, prueba_paquetes_de_problemas, prueba_sincronizacion, prueba_sincronizacion_android, prueba_tu_semana, prueba_geometria_y_ciegas, prueba_salir_del_entrenamiento, prueba_salir_movil, prueba_pantalla_completa, prueba_traer_partidas, prueba_que_hago_ahora, prueba_contrarreloj, prueba_colores_jugadas, prueba_ayudas_profesor, prueba_buscador, prueba_aperturas_explicadas, prueba_entrenador, prueba_velocidad_y_ordenes, prueba_tablero3d, prueba_lee_el_tablero, prueba_fiabilidad, prueba_stockfish19, prueba_sin_conexion, prueba_navegadores):
             # Límite por prueba: si algo se queda esperando para siempre (una promesa que no se resuelve, un
             # navegador bloqueado), se detiene todo en minutos diciendo qué prueba fue, en vez de colgar la CI horas
             t0 = time.time()

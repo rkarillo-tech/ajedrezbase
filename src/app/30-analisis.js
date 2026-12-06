@@ -217,7 +217,8 @@ async function analyseGame(opts = {}) {
   if (ui.analysing) return;
   const quick = !!opts.quick;
   // Por defecto, la línea principal; con opts.variation, la línea que pasa por la jugada actual
-  const nodes = opts.variation ? [...Pgn.pathTo(cur()), ...Pgn.mainlineFrom(cur())] : [game.root, ...Pgn.mainlineFrom(game.root)];
+  // (1.71: con opts.line, esa línea; la usa el gráfico cuando sigue la variante)
+  const nodes = opts.line || (opts.variation ? [...Pgn.pathTo(cur()), ...Pgn.mainlineFrom(cur())] : [game.root, ...Pgn.mainlineFrom(game.root)]);
   ui.analysedLine = nodes;
   if (nodes.length < 2) { toast("No hay jugadas que analizar."); return; }
   if (quiz()) { toast("Termina antes el ejercicio."); return; }

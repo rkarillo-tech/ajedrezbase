@@ -30,9 +30,11 @@ jobs:
       - name: Rival humano con Maia-2 (red neuronal, con los pesos reales)
         run: node tests/test_maia.js
       - name: Instalar Playwright
+        # Versión fija (tests/requirements.txt), para que una versión nueva no cambie las pruebas sin avisar.
         # Con reintentos: a veces los servidores de paquetes de Ubuntu no responden desde GitHub
         run: |
-          python3 -m pip install --quiet playwright
+          python3 -m pip install --quiet -r tests/requirements.txt
+          python3 -m playwright --version
           for i in 1 2 3; do python3 -m playwright install --with-deps chromium && break; [ $i = 3 ] && exit 1; echo "Reintento $i…"; sleep 30; done
       - name: Descargar Stockfish 19 y Three.js (para probarlos sin depender del CDN)
         run: |
@@ -55,8 +57,26 @@ jobs:
         with:
           path: _site
 
+  # 1.71: lo esencial (importar, guardar, recargar, sin conexión y copia manual) también en Firefox y WebKit,
+  # el motor de Safari. Va en paralelo con las demás pruebas, que son sólo en Chromium.
+  navegadores:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir
+        run: python3 build.py
+      - name: Instalar Playwright con Firefox y WebKit
+        run: |
+          python3 -m pip install --quiet -r tests/requirements.txt
+          python3 -m playwright --version
+          for i in 1 2 3; do python3 -m playwright install --with-deps firefox webkit && break; [ $i = 3 ] && exit 1; echo "Reintento $i…"; sleep 30; done
+      - name: Lo esencial en Firefox y WebKit
+        timeout-minutes: 10
+        run: python3 tests/test_app.py --navegadores firefox,webkit
+
   publicar:
-    needs: pruebas
+    needs: [pruebas, navegadores]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

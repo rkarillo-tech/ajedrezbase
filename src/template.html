@@ -462,6 +462,8 @@ kbd { background: var(--panel3); border: 1px solid var(--border); border-bottom-
 .chart-msg { position: absolute; inset: 0; display: flex; gap: 10px; align-items: center; justify-content: center; text-align: center; color: var(--muted); font-size: .78rem; padding: 0 10px; cursor: default; flex-wrap: wrap; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .72rem; color: var(--muted); margin-top: 3px; }
 .chart-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }
+.chart-line-btn { padding: 0 8px; font-size: .72rem; line-height: 1.5; }
+#chartLineSlot:empty { display: none; }
 
 /* Botones */
 .controls { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; align-items: center; }
@@ -1138,6 +1140,7 @@ body.board-full #exportControls { order: 10; }
     <div id="chartLegend" class="chart-legend" hidden>
       <span>▲ arriba ventaja blancas · ▼ abajo negras · - - igualdad · <span style="color:#ffa726">|</span> posición actual (clic para saltar)</span>
       <span><i style="background:#ef5350"></i>??</span><span><i style="background:#ff7043"></i>?</span><span><i style="background:#ffca28"></i>?!</span><span><i style="background:#26c6da"></i>!</span>
+      <span id="chartLineSlot"></span>
     </div>
 
     <div class="controls" id="navControls">

@@ -154,16 +154,41 @@ function updateEvalBar(ev) {
   // El texto aparece en el extremo del bando que lleva ventaja
   ((whiteBetter !== ui.flipped) ? bot : top).textContent = txt;
 }
+/* 1.71 (I15): el gráfico puede seguir la variante que estás viendo («〰 Variante actual») en vez de la línea
+   principal. La línea es la que pasa por la jugada actual hasta el final de esa variante, y se mantiene mientras
+   te muevas por ella (también hacia atrás, antes de donde se separa), para que no salte a la principal. */
+const hasVariations = () => { let v = false; Pgn.walk(game.root, n => { if (n.children.length > 1) v = true; }); return v; };
+function chartLine() {
+  if (!settings.chartVar) return [game.root, ...Pgn.mainlineFrom(game.root)];
+  const c = cur(), L = ui.chartLine;
+  const valid = L && L[0] === game.root && L.includes(c) && L.every((n, i) => !i || (n.parent === L[i - 1] && n.parent.children.includes(n)));
+  if (!valid) ui.chartLine = [...Pgn.pathTo(c), ...Pgn.mainlineFrom(c)];
+  else if (L[L.length - 1].children.length) ui.chartLine = [...L, ...Pgn.mainlineFrom(L[L.length - 1])];   // jugadas añadidas al final
+  return ui.chartLine;
+}
+const chartOnVariation = line => settings.chartVar && line.some(n => n !== game.root && !Pgn.isMainline(n));
+function chartToggleHtml() {
+  if (!settings.chartVar && !hasVariations()) return "";
+  return `<button type="button" class="sm-btn chart-line-btn" data-chartline title="${settings.chartVar ? "El gráfico sigue la variante que estás viendo. Pulsa para ver siempre la línea principal" : "El gráfico enseña la línea principal. Pulsa para que siga la variante que estás viendo"}">${settings.chartVar ? "〰 Variante actual" : "━ Línea principal"}</button>`;
+}
+function toggleChartLine() {
+  settings.chartVar = !settings.chartVar;
+  ui.chartLine = null;
+  saveSettings();
+  renderEvalChart();
+}
 function renderEvalChart() {
   const svg = $("evalChartSvg");
-  const line = [game.root, ...Pgn.mainlineFrom(game.root)];
+  const line = chartLine(), onVar = chartOnVariation(line);
   const W = 600, H = 64;
   const msg = $("chartMsg"), legend = $("chartLegend");
+  $("chartLineSlot").innerHTML = chartToggleHtml();
+  $("evalChartWrap").title = `Probabilidad de ganar a lo largo de ${onVar ? "la variante que estás viendo" : "la línea principal"}: arriba ventaja blanca, abajo negra. Clic para saltar a esa jugada.`;
   const empty = html => {
     svg.innerHTML = `<line x1="0" y1="32" x2="600" y2="32" stroke="#2c384e" stroke-dasharray="4,4"/>`;
     msg.innerHTML = html; msg.hidden = false; legend.hidden = true;
-    const btn = msg.querySelector("button");
-    if (btn) btn.onclick = ev => { ev.stopPropagation(); analyseGame({ quick: true }); };
+    const btn = msg.querySelector("button[data-complete]");
+    if (btn) btn.onclick = ev => { ev.stopPropagation(); analyseGame(onVar ? { quick: true, variation: true, line } : { quick: true }); };
   };
   if (quiz()) { empty(`Gráfico oculto durante ${ui.cpu.on ? "la partida" : "el ejercicio"}`); return; }
   if (line.length < 2) { empty("El gráfico de evaluación aparecerá cuando haya jugadas"); return; }
@@ -171,7 +196,7 @@ function renderEvalChart() {
   // Sólo se dibuja la curva si cubre casi toda la partida (o mientras se está analizando)
   const enough = pts.length >= 2 && (pts.length >= line.length * 0.8 || line.length - pts.length <= 2);
   if (!enough && !(ui.analysing && pts.length >= 2)) {
-    empty(`<span>Gráfico pendiente: ${pts.length} de ${line.length} posiciones evaluadas.</span><button class="sm-btn info-btn" ${ui.analysing ? "disabled" : ""}>📈 Completar gráfico</button>`);
+    empty(`<span>Gráfico ${onVar ? "de la variante " : ""}pendiente: ${pts.length} de ${line.length} posiciones evaluadas.</span><button class="sm-btn info-btn" data-complete ${ui.analysing ? "disabled" : ""}>📈 Completar gráfico</button>${chartToggleHtml()}`);
     return;
   }
   msg.hidden = true;
@@ -184,24 +209,29 @@ function renderEvalChart() {
     if (c) marks += `<circle cx="${X(p.i).toFixed(1)}" cy="${Y(p.w).toFixed(1)}" r="3.4" fill="${c}" stroke="#111" stroke-width=".8"/>`;
   }
   let curNode = cur();
-  while (curNode && !Pgn.isMainline(curNode)) curNode = curNode.parent;
+  while (curNode && !line.includes(curNode)) curNode = curNode.parent;   // fuera de la línea: donde se separa de ella
   const ci = line.indexOf(curNode);
+  // En la variante, la parte que no es de la línea principal va sombreada
+  const vi = onVar ? line.findIndex(n => n !== game.root && !Pgn.isMainline(n)) : -1;
   svg.innerHTML = `
     <rect x="0" y="0" width="${W}" height="${H}" fill="#1a202b"/>
     <polygon points="${X(pts[0].i).toFixed(1)},${H} ${poly} ${X(pts[pts.length - 1].i).toFixed(1)},${H}" fill="#dfe5ee" opacity=".9"/>
     <polyline points="${poly}" fill="none" stroke="#94a3b8" stroke-width="1"/>
     <line x1="0" y1="32" x2="600" y2="32" stroke="#64748b" stroke-width="1" stroke-dasharray="3,3"/>
+    ${vi > 0 ? `<rect x="${X(vi - 1).toFixed(1)}" y="0" width="${(W - X(vi - 1)).toFixed(1)}" height="${H}" fill="#7c4dff" opacity=".14"><title>Variante</title></rect>` : ""}
     ${marks}
     ${ci >= 0 ? `<line x1="${X(ci).toFixed(1)}" y1="0" x2="${X(ci).toFixed(1)}" y2="${H}" stroke="#ffa726" stroke-width="2"/>` : ""}`;
 }
 $("evalChartWrap").addEventListener("click", e => {
+  if (e.target.closest("[data-chartline]")) { e.stopPropagation(); toggleChartLine(); return; }
   if (!$("chartMsg").hidden) return;
-  const line = [game.root, ...Pgn.mainlineFrom(game.root)];
+  const line = chartLine();
   if (line.length < 2 || quiz()) return;
   const rect = $("evalChartWrap").getBoundingClientRect();
   const idx = Math.round(((e.clientX - rect.left) / rect.width) * (line.length - 1));
   goTo(line[Math.max(0, Math.min(line.length - 1, idx))]);
 });
+$("chartLegend").addEventListener("click", e => { if (e.target.closest("[data-chartline]")) toggleChartLine(); });
 
 /* ---------- 16. Panel del motor ---------- */
 function renderEngineLines(lines, stateNode, meta) {

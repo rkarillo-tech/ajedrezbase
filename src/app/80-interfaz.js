@@ -671,8 +671,7 @@ async function restoreBackupFile(f) {
       // Copia completa (1.32 o posterior): se combina con lo que hay, sin borrar nada
       const r = await syncApply(data, { restore: true });
       syncTouch();
-      const t = syncStatsText(r.stats);
-      toast(t ? "⬆ Copia restaurada: " + t + "." : "⬆ La copia no trae nada que no tengas ya.", 5000);
+      syncToast("⬆ Copia restaurada", r.stats, "⬆ La copia no trae nada que no tengas ya.");
       return;
     } else if (data && Array.isArray(data.games)) res = await importRecords(data.games, data.marks || []);
     else throw Error();

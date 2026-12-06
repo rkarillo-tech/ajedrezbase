@@ -1,0 +1,3 @@
+# Versión fija de Playwright para las pruebas en el navegador (la integración continua instala ésta).
+# Al subirla, que sea a propósito: se pasan todas las pruebas con la nueva antes de cambiar este número.
+playwright==1.65.3
