@@ -285,7 +285,7 @@ async function coachHint(o = {}) {
   let text = "";
   if (level === 1) text = motifHint(ex.node.state, ex.line, ex.bestEv) || generic;   // el tipo de motivo (horquilla, clavada…), sin la jugada
   if (level === 2) { Coach.hintSq = bestMove.from; text = `La pieza que hay que mover está marcada. ¿Adónde puede ir con más fuerza?`; renderBoard(); }
-  if (level === 3) { Coach.hintSq = bestMove.from; Coach.arrows = Coach.arrows.filter(a => a.color !== "red"); text = `Última pista: piensa en la jugada más forzante de esa pieza (un jaque, una captura o una amenaza directa).`; renderBoard(); }
+  if (level === 3) { Coach.hintSq = bestMove.from; Coach.arrows = Coach.arrows.filter(a => a.color !== "red"); text = motifMoveHint(ex.node.state, ex.line && ex.line[0] === ex.best ? ex.line : [ex.best], ex.bestEv); renderBoard(); }   // 1.71: según cómo sea la jugada
   Coach.hintText = `💡 ${esc(text)}`;
   coachPanel();
 }

@@ -86,7 +86,8 @@ seccion("Problemas: dificultad, temas y filtros", () => {
 seccion("Actividad, racha y «Tu semana»", () => {
   E.localStorage.removeItem("ajedrezActividad");
   A.logActivity("puzzle", 3); A.logActivity("lesson");
-  comprobar(igual(A.actDays()[diaAntes(0)], { puzzle: 3, lesson: 1 }), "se anota lo hecho cada día");
+  const hoy0 = A.actDays()[diaAntes(0)], yo = A.actDevice();
+  comprobar(hoy0.puzzle === 3 && hoy0.lesson === 1 && igual(hoy0._d, { [yo]: { puzzle: 3, lesson: 1 } }), "se anota lo hecho cada día (y aparte, lo de este dispositivo)");
   comprobar(A.dayTotal({ puzzle: 2, card: 1, pzOk: 5, pzTh: {}, nivel: 1300 }) === 3, "sólo cuenta como actividad lo que lo es (no el acierto ni el nivel)");
   const act = {};
   [1, 2, 3].forEach(n => { act[diaAntes(n)] = { puzzle: 1 }; });
@@ -598,6 +599,98 @@ seccion("Bandera caída: ¿puede dar mate el rival? (FIDE 6.9, 1.70.1)", () => {
   comprobar(!H("k7/2K5/8/3b4/6B1/8/8/8 b - - 0 1", 1) && H("k7/2K5/8/2b5/6B1/8/8/8 b - - 0 1", 1), "alfil contra alfil: del mismo color, imposible; de distinto color, posible");
   comprobar(H("k7/2K5/8/8/5BB1/8/8/8 b - - 0 1", 1) && !H("k7/2K5/8/8/4B1B1/8/8/8 b - - 0 1", 1), "dos alfiles: de distinto color dan mate; del mismo color, no");
   comprobar(H("k7/2K5/8/8/8/8/8/7P w - - 0 1", 1) && !H("k7/2K5/8/8/8/8/8/7r w - - 0 1", 1), "con un peón, torre o dama siempre se puede; con rey solo, nunca");
+});
+
+seccion("🔀 La misma partida cambiada en dos dispositivos (1.71)", () => {
+  const P0 = "1. e4 e5 *", P1 = "1. e4 e5 2. Nf3 {Mío} *", P2 = "1. e4 e5 2. Bc4 {Del móvil} *";
+  const orig = { t: 1, pgn: P0, title: "Partida", plies: 2 };
+  const gm = (pgn, t, extra = {}) => Object.assign({ uid: "a", sig: "s", pgn, _m: t, updated: t, title: "Partida", plies: 3, orig }, extra);
+  const lado = g => ({ games: [g], marks: [], ls: {}, tomb: {} });
+  const aqui = gm(P1, 5), alli = gm(P2, 9);
+  let r = A.syncMerge(lado(aqui), lado(alli));
+  const m = r.games.put[0];
+  comprobar(r.games.put.length === 1 && m.rec.pgn === P2 && m.kept === "local" && r.write, "gana la modificada más tarde…");
+  comprobar(m.rec.versions.length === 1 && m.rec.versions[0].pgn === P1 && m.rec.versions[0].sync === 1 && m.rec.versions[0].t === 5 && m.rec.orig.pgn === P0,
+    "…y la otra edición queda en su historial de versiones, con su fecha (el original sigue)");
+  const r2 = A.syncMerge(lado(alli), lado(aqui)), m2 = r2.games.put[0];
+  comprobar(m2 && m2.kept === "remote" && r2.write && A.canon(m2.rec) === A.canon(m.rec), "el resultado es el mismo lo combine un dispositivo u otro");
+  r = A.syncMerge(lado(m.rec), lado(m.rec));
+  comprobar(!r.games.put.length && !r.write, "combinarlo otra vez no cambia nada");
+  r = A.syncMerge(lado(alli), lado(m.rec));
+  comprobar(r.games.put.length === 1 && !r.games.put[0].kept && r.games.put[0].rec.versions.length === 1 && !r.write, "el otro dispositivo recibe el historial sin volver a escribir el archivo");
+  r = A.syncMerge(lado(m.rec), lado(alli));
+  comprobar(!r.games.put.length && r.write, "y si el archivo aún no lo tiene, se escribe");
+  r = A.syncMerge(lado(aqui), lado(m.rec));
+  comprobar(r.games.put.length === 1 && r.games.put[0].kept === "local" && r.games.put[0].rec.pgn === P2 && !r.write, "el dispositivo cuya edición perdió se entera, aunque ya la guardara el otro");
+  r = A.syncMerge(lado(gm(P1, 5)), lado(gm(P2, 9, { versions: [{ t: 5, pgn: P1, title: "Partida", plies: 3 }] })));
+  comprobar(r.games.put.length === 1 && !r.games.put[0].kept, "un cambio hecho después en el otro (con la foto normal del historial) no es una edición perdida");
+  r = A.syncMerge(lado(gm(P1, 5)), lado(gm(P1, 9, { fav: true })));
+  comprobar(r.games.put.length === 1 && !r.games.put[0].kept && !r.games.put[0].rec.versions, "si sólo cambió otra cosa (favorita, etiquetas), no se guarda ninguna versión");
+  const ver = (t, pgn) => ({ t, pgn, title: "Partida", plies: 3 });
+  const conMuchas = gm(P1, 50, { versions: [ver(40, "1. d4 *"), ver(30, "1. c4 *"), ver(20, "1. Nf3 *")] });
+  const otras = gm(P2, 60, { versions: [ver(45, "1. b3 *"), ver(35, "1. g3 *"), ver(20, "1. Nf3 *")] });
+  r = A.syncMerge(lado(conMuchas), lado(otras));
+  const vs = r.games.put[0].rec.versions;
+  comprobar(vs.length === 5 && vs[0].pgn === P1 && vs[0].sync && igual(vs.map(v => v.t), [50, 45, 40, 35, 30]), "se juntan las versiones de los dos lados, sin repetir, y quedan las 5 más recientes");
+  const e1 = gm(P1, 7), e2 = gm(P2, 7);
+  const a1 = A.syncMerge(lado(e1), lado(e2)), a2 = A.syncMerge(lado(e2), lado(e1));
+  const fin1 = a1.games.put.length ? a1.games.put[0].rec : e1, fin2 = a2.games.put.length ? a2.games.put[0].rec : e2;
+  comprobar(A.canon(fin1) === A.canon(fin2) && fin1.versions.length === 1, "con la misma fecha (casi imposible) se decide igual en los dos y tampoco se pierde nada");
+  r = A.syncMerge(lado(gm(P1, 9)), lado(gm(P2, 5)), { restore: true });
+  comprobar(r.games.put.length === 1 && r.games.put[0].kept === "remote" && r.games.put[0].rec.pgn === P1 && r.games.put[0].rec.versions[0].sync === 2, "al restaurar una copia con otra edición más antigua, ésta también queda en el historial (marcada como de la copia)");
+  r = A.syncMerge(lado(gm(P2, 9, { versions: [ver(5, P1)] })), lado(gm(P1, 5)));
+  comprobar(!r.games.put.length && r.write, "si la otra edición ya estaba en el historial, no se repite");
+});
+
+seccion("🔀 Actividad del mismo día en dos dispositivos (1.71)", () => {
+  const dia = diaAntes(0), act = () => leerLS("ajedrezActividad");
+  const en = (dev, fn) => { ponerLS("ajedrezDispositivo", dev); fn(); };
+  E.localStorage.removeItem("ajedrezActividad");
+  en("dMovil", () => { A.logActivity("puzzle", 2); A.logActivity("lesson"); });
+  const movil = act();
+  E.localStorage.removeItem("ajedrezActividad");
+  en("dPC", () => { A.logActivity("puzzle", 3); });
+  const pc = act();
+  let r = A.syncMerge({ games: [], marks: [], ls: { ajedrezActividad: pc }, tomb: {} }, { games: [], marks: [], ls: { ajedrezActividad: movil }, tomb: {} });
+  const d = r.ls.ajedrezActividad[dia];
+  comprobar(d.puzzle === 5 && d.lesson === 1 && r.write, "2 problemas en el móvil y 3 en el ordenador el mismo día: 5 (antes, 3)");
+  const junto = r.ls.ajedrezActividad;
+  r = A.syncMerge({ games: [], marks: [], ls: { ajedrezActividad: junto }, tomb: {} }, { games: [], marks: [], ls: { ajedrezActividad: junto }, tomb: {} });
+  comprobar(!r.ls.ajedrezActividad && !r.write, "combinarlo otra vez no suma de nuevo");
+  ponerLS("ajedrezActividad", junto);
+  en("dPC", () => A.logActivity("puzzle"));
+  r = A.syncMerge({ games: [], marks: [], ls: { ajedrezActividad: act() }, tomb: {} }, { games: [], marks: [], ls: { ajedrezActividad: movil }, tomb: {} });
+  comprobar(r.ls.ajedrezActividad === undefined && act()[dia].puzzle === 6 && r.write, "un problema más en el ordenador: 6, sin contar dos veces lo del móvil");
+  const antiguo = { [dia]: { puzzle: 2, nivel: 1200 } };
+  ponerLS("ajedrezActividad", antiguo);
+  en("dPC", () => A.logActivity("puzzle"));
+  const conv = act()[dia];
+  comprobar(conv.puzzle === 3 && conv.nivel === 1200 && igual(conv._d, { _: { puzzle: 2 }, dPC: { puzzle: 1 } }), "lo anotado antes de la 1.71 se conserva aparte y se sigue sumando");
+  r = A.syncMerge({ games: [], marks: [], ls: { ajedrezActividad: antiguo }, tomb: {} }, { games: [], marks: [], ls: { ajedrezActividad: act() }, tomb: {} });
+  comprobar(r.ls.ajedrezActividad[dia].puzzle === 3, "un dispositivo que aún tiene el dato antiguo recibe la suma sin contar dos veces lo antiguo");
+  const x = A.actDayFrom({ dA: { puzzle: 2, pzOk: 1, pzFail: 1, pzTh: { fork: [2, 1] } } }, 1250), y = A.actDayFrom({ dB: { puzzle: 1, pzOk: 1, pzTh: { fork: [1, 0], pin: [1, 0] } } }, 1300);
+  const z = A.actMergeDay(x, y);
+  comprobar(z.puzzle === 3 && z.pzOk === 2 && z.pzFail === 1 && igual(z.pzTh, { fork: [3, 1], pin: [1, 0] }) && z.nivel === 1300, "también se suman los aciertos y los temas de «Tu semana»");
+  comprobar(A.streakInfo().cur >= 1 && A.dayTotal(act()[dia]) === 3, "la racha y el calendario leen la suma");
+  E.localStorage.removeItem("ajedrezActividad"); E.localStorage.removeItem("ajedrezDispositivo");
+});
+
+seccion("💡 Última pista del entrenador según la jugada (1.71)", () => {
+  const h = (fen, pv, ev = null) => E.ev(`motifMoveHint(Chess.parseFen(${JSON.stringify(fen)}), ${JSON.stringify(pv)}, ${JSON.stringify(ev)})`);
+  const casos = [
+    ["defensa", h("3rk3/8/8/8/3N4/8/8/4K3 w - - 0 1", ["d4b5"]), /no hace falta atacar: el rival amenaza tu caballo de d4/],
+    ["amenaza de mate", h("6k1/5ppp/8/8/8/8/1R3PPP/6K1 w - - 0 1", ["b2d2"]), /tranquila que amenaza mate/],
+    ["tranquila", h("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", ["g1f3"]), /jugada tranquila, sin jaque, captura ni amenaza/],
+    ["jaque", h("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", ["a1a8"]), /esa pieza da jaque\. /],
+    ["jaque con sacrificio", h("4k3/2p5/8/1B6/8/8/8/4K3 w - - 0 1", ["b5d7"]), /da jaque, aunque parezca que se pierde/],
+    ["captura", h("4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1", ["d1d5"]), /captura algo/],
+    ["mate en una", h("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", ["d1d8"], { mate: 1 }), /da jaque mate/],
+    ["mate tras una jugada tranquila", h("6k1/5ppp/8/8/8/8/1R3PPP/6K1 w - - 0 1", ["b2d2"], { mate: 2 }), /no es jaque ni captura: es una jugada tranquila/],
+    ["horquilla con jaque", h("rnbqkb1r/pp2pppp/5n2/1N1p4/5B2/3pP3/PPP2PPP/R2QKBNR w KQkq - 0 6", ["b5c7"]), /da jaque/],
+    ["horquilla sin jaque", h("4k3/8/8/1q3r2/8/8/2N5/4K3 w - - 0 1", ["c2d4"]), /atacará dos piezas a la vez/],
+    ["enroque", h("r3k2r/pppq1ppp/2n1bn2/3pp3/2B1P3/2NP1N2/PPP2PPP/R2QK2R w KQkq - 0 1", ["e1g1"]), /poner el rey a salvo|tranquila/]
+  ];
+  for (const [n, txt, re] of casos) comprobar(re.test(txt) && !/un jaque, una captura o una amenaza/.test(txt), `${n}: «${txt}»`);
 });
 
 if (fallos.length) { console.log(`\n${fallos.length} prueba(s) fallida(s)`); process.exit(1); }
