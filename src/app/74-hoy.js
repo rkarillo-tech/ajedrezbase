@@ -6,10 +6,63 @@ const actText = (k, v) => `${v} ${v === 1 ? ACT_ONE[k] : ACT_LABEL[k]}`;
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const actDays = () => LS.get(ACT_KEY, {});
 const dayTotal = d => (d ? Object.entries(d).filter(([k]) => ACT_LABEL[k]).reduce((s, [, v]) => s + v, 0) : 0);
+/* 1.71: cada dispositivo anota lo suyo aparte, en «_d» (por su identificador, que no se sincroniza), y el día guarda
+   además la suma, que es lo que leen la racha, el calendario y «Tu semana». Así, dos sesiones del mismo día en
+   dispositivos distintos se suman al sincronizar, en vez de quedarse con la mayor. Lo anotado antes de la 1.71 va
+   en «_» (de un dispositivo cualquiera). Son contadores todos los números menos «nivel», y los aciertos por tema (pzTh). */
+const ACT_DEV_KEY = "ajedrezDispositivo";
+function actDevice() {
+  let id = LS.get(ACT_DEV_KEY, "");
+  if (!id) { id = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); LS.set(ACT_DEV_KEY, id); }
+  return id;
+}
+function actCounters(day) {
+  const c = {};
+  for (const [k, v] of Object.entries(day || {})) {
+    if (k === "pzTh" && v && typeof v === "object") { c.pzTh = {}; for (const [t, x] of Object.entries(v)) c.pzTh[t] = [x[0] || 0, x[1] || 0]; }
+    else if (typeof v === "number" && k !== "nivel") c[k] = v;
+  }
+  return c;
+}
+const actSlots = day => (day && day._d && typeof day._d === "object" ? day._d : Object.keys(actCounters(day)).length ? { _: actCounters(day) } : {});
+/* El día a partir de lo de cada dispositivo: la suma de todos, más el nivel */
+function actDayFrom(slots, nivel) {
+  const out = {};
+  for (const slot of Object.values(slots)) for (const [k, v] of Object.entries(slot)) {
+    if (k === "pzTh") { out.pzTh = out.pzTh || {}; for (const [t, x] of Object.entries(v)) { const y = out.pzTh[t] = out.pzTh[t] || [0, 0]; y[0] += x[0] || 0; y[1] += x[1] || 0; } }
+    else if (typeof v === "number") out[k] = (out[k] || 0) + v;
+  }
+  if (nivel) out.nivel = nivel;
+  out._d = slots;
+  return out;
+}
+/* Lo de un mismo dispositivo en dos copias: sus contadores sólo crecen, así que vale el mayor */
+function actMaxSlot(x, y) {
+  const out = actCounters(x), b = actCounters(y);
+  for (const [k, v] of Object.entries(b)) {
+    if (k === "pzTh") { out.pzTh = out.pzTh || {}; for (const [t, z] of Object.entries(v)) { const w = out.pzTh[t]; out.pzTh[t] = w ? [Math.max(w[0], z[0]), Math.max(w[1], z[1])] : z; } }
+    else out[k] = Math.max(out[k] || 0, v);
+  }
+  return out;
+}
+/* Sincronización: un mismo día en dos copias */
+function actMergeDay(x, y) {
+  if (!x._d && !y._d) return maxNums(x, y);   // los dos de antes de la 1.71: como siempre
+  const sx = actSlots(x), sy = actSlots(y), slots = {};
+  for (const id of new Set([...Object.keys(sx), ...Object.keys(sy)])) slots[id] = sx[id] && sy[id] ? actMaxSlot(sx[id], sy[id]) : actCounters(sx[id] || sy[id]);
+  return actDayFrom(slots, Math.max(x.nivel || 0, y.nivel || 0));
+}
+/* Cambia lo de este dispositivo en el día k y rehace la suma */
+function actUpdate(a, k, fn) {
+  const day = a[k] || {}, slots = Object.assign({}, actSlots(day)), id = actDevice();
+  slots[id] = actCounters(slots[id]);
+  fn(slots[id], day);
+  a[k] = actDayFrom(slots, day.nivel);
+  return a[k];
+}
 function logActivity(kind, n = 1) {
-  const a = actDays(), k = dayKey();
-  a[k] = a[k] || {};
-  a[k][kind] = (a[k][kind] || 0) + n;
+  const a = actDays();
+  actUpdate(a, dayKey(), mine => { mine[kind] = (mine[kind] || 0) + n; });
   LS.set(ACT_KEY, a);
   renderToday();
 }
@@ -102,16 +155,21 @@ function coachDaily() {
    Sale del registro de actividad. Cada día guarda además (en claves que no cuentan como actividad) cuántos
    problemas salieron a la primera, el acierto por tema y el nivel al acabar el día. */
 function logPuzzleResult(p, perfect) {
-  const a = actDays(), k = dayKey(), d = a[k] = a[k] || {};
-  d.pzOk = (d.pzOk || 0) + (perfect ? 1 : 0);
-  d.pzFail = (d.pzFail || 0) + (perfect ? 0 : 1);
-  d.pzTh = d.pzTh || {};
-  for (const t of puzzleThemeKeys(p)) { const x = d.pzTh[t] = d.pzTh[t] || [0, 0]; x[0]++; if (!perfect) x[1]++; }
+  const a = actDays(), k = dayKey();
+  const d = actUpdate(a, k, mine => {
+    mine.pzOk = (mine.pzOk || 0) + (perfect ? 1 : 0);
+    mine.pzFail = (mine.pzFail || 0) + (perfect ? 0 : 1);
+    mine.pzTh = mine.pzTh || {};
+    for (const t of puzzleThemeKeys(p)) { const x = mine.pzTh[t] = mine.pzTh[t] || [0, 0]; x[0]++; if (!perfect) x[1]++; }
+  });
   d.nivel = Math.round(puzRating().r);
   // El detalle por temas sólo hace falta para las últimas semanas
   const old = new Date(); old.setDate(old.getDate() - 60);
   const limit = dayKey(old);
-  for (const key of Object.keys(a)) if (key < limit && a[key].pzTh) delete a[key].pzTh;
+  for (const key of Object.keys(a)) if (key < limit && a[key].pzTh) {
+    delete a[key].pzTh;
+    if (a[key]._d) for (const slot of Object.values(a[key]._d)) delete slot.pzTh;
+  }
   LS.set(ACT_KEY, a);
 }
 /* back = 0: los últimos 7 días (hoy incluido); back = 1: los 7 anteriores */

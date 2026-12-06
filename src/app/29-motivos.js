@@ -122,3 +122,54 @@ function motifHint(s, pv, ev) {
   if (/gana unos/.test(g)) return "Hay una jugada que gana material: mira primero los jaques, las capturas y las amenazas.";
   return "";
 }
+/* Lo que amenaza quien mueve en st: mate en una o ganar material con una captura (estimación sin motor: lo que
+   captura menos lo que pierde si la casilla está defendida). null si nada. */
+function motThreatOf(st) {
+  let best = null;
+  for (const m of Chess.legal(st)) {
+    const a = Chess.apply(st, m);
+    if (Chess.inCheck(a) && !Chess.legal(a).length) return { kind: "mate", m };
+    if (m.captured === ".") continue;
+    const gain = MOT_V[m.captured.toLowerCase()] - (Chess.attackers(a.b, m.to, -st.t).length ? MOT_V[m.piece.toLowerCase()] : 0);
+    if (gain >= 2 && (!best || gain > best.gain)) best = { kind: "material", m, gain };
+  }
+  return best;
+}
+/* Qué amenazaría el rival si pudiera mover dos veces seguidas (si quien mueve está en jaque, ya se ve) */
+const motPass = s => Object.assign(Chess.clone(s), { t: -s.t, ep: -1 });
+const motThreatAgainst = s => (Chess.inCheck(s) ? null : motThreatOf(motPass(s)));
+/* La última pista del entrenador (1.71): cómo es la jugada buena (jaque, captura, amenaza, defensa o jugada
+   tranquila), sin decir adónde va. Antes decía siempre «un jaque, una captura o una amenaza directa», también
+   cuando la solución era una jugada tranquila o defensiva. */
+function motifMoveHint(s, pv, ev) {
+  const m = pv && pv[0] ? Chess.moveFromUci(s, pv[0]) : null;
+  if (!m) return "Última pista: piensa en la jugada más fuerte de esa pieza.";
+  const me = s.t, a = Chess.apply(s, m), check = Chess.inCheck(a), cap = m.captured !== ".";
+  const v = MOT_V[m.piece.toLowerCase()], foes = Chess.attackers(a.b, m.to, -me);
+  const sac = m.piece.toLowerCase() !== "k" && foes.length && (!cap || MOT_V[m.captured.toLowerCase()] < v) &&
+    (!motDefended(a, m.to) || foes.some(f => MOT_V[a.b[f].toLowerCase()] < v));
+  const despite = sac ? ", aunque parezca que se pierde" : "";
+  if (ev && ev.mate != null && ev.mate !== 0 && ev.mate * me > 0) {
+    if (check && !Chess.legal(a).length) return "Última pista: esa pieza da jaque mate. ¿Desde qué casilla se queda el rey sin escapatoria?";
+    if (check) return `Última pista: empieza con un jaque de esa pieza${despite}; el mate llega después.`;
+    if (cap) return `Última pista: empieza con una captura${despite}; el mate llega después.`;
+    return "Última pista: la primera jugada no es jaque ni captura: es una jugada tranquila que deja al rival sin defensa contra el mate.";
+  }
+  if (m.promotion) return "Última pista: el peón corona.";
+  if (check) return `Última pista: esa pieza da jaque${despite}. ¿Desde qué casilla hace más daño?`;
+  if (cap) return sac ? "Última pista: es una captura, aunque parezca un mal cambio: mira lo que pasa después." : "Última pista: esa pieza captura algo. ¿Qué puede comerse?";
+  if (motFork(a, m.to)) return "Última pista: no es jaque ni captura: desde su nueva casilla atacará dos piezas a la vez.";
+  if (motDiscovered(s, a, m).length) return "Última pista: al mover esa pieza, otra tuya queda atacando.";
+  if (motPins(a, m.to).length) return "Última pista: no es jaque ni captura: desde su nueva casilla clavará una pieza del rival.";
+  const mine = motThreatOf(motPass(a));
+  if (mine && mine.kind === "mate") return "Última pista: es una jugada tranquila que amenaza mate.";
+  // Defensa: el rival amenazaba algo y, tras la jugada, ya no (o amenaza menos)
+  const before = motThreatAgainst(s), after = before ? motThreatOf(a) : null;
+  if (before && (!after || (before.kind === "mate" ? after.kind !== "mate" : after.kind === "material" && after.gain < before.gain))) {
+    return before.kind === "mate" ? "Última pista: no hace falta atacar: el rival amenaza mate. Esa pieza puede impedirlo."
+      : `Última pista: no hace falta atacar: el rival amenaza tu ${PIECE_ART[motType(s, before.m.to)].replace(/^(el|la) /, "")} de ${Chess.sqName(before.m.to)}. Esa pieza puede evitarlo.`;
+  }
+  if (mine) return "Última pista: no es jaque ni captura, sino una amenaza: desde su nueva casilla ataca algo que el rival tendrá que atender.";
+  if (m.flag === "castle") return "Última pista: es una jugada tranquila: poner el rey a salvo.";
+  return "Última pista: es una jugada tranquila, sin jaque, captura ni amenaza directa. Busca la casilla donde esa pieza esté mejor colocada.";
+}

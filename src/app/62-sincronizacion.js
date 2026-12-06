@@ -3,6 +3,7 @@
   El usuario vincula un archivo (lo normal: dentro de su carpeta de Google Drive, OneDrive o Dropbox).
   Cada cambio se guarda ahí; cuando otro dispositivo lo ha modificado, se COMBINA con lo de este:
    · partidas y marcadores se casan por «uid»; si están en los dos lados gana el modificado más tarde («_m»);
+     de una partida, la otra edición pasa a su historial de versiones (1.71);
    · lo que se borró en un lado (lápida más reciente que su última modificación) no vuelve;
    · el progreso (problemas, repasos, actividad, cursos…) se une entrada a entrada.
   La misma mezcla sirve para «⬆ Restaurar copia» (ahí nunca se borra nada: sólo se añade).
@@ -70,7 +71,8 @@ const SYNC_LS = {
   ajedrezRepasos: { obj: true, merge: byEntry(moreReps) },
   ajedrezNivelProblemas: { obj: true, merge: (a, b) => ((b.n || 0) > (a.n || 0) ? b : a) },
   ajedrezExamenes: { merge: (a, b) => { const m = new Map(); a.concat(b).forEach(x => m.set(x.t, x)); return [...m.values()].sort((x, y) => x.t - y.t).slice(-30); } },
-  ajedrezActividad: { obj: true, merge: (a, b) => { const out = Object.assign({}, a); for (const [d, v] of Object.entries(b)) out[d] = isObj(out[d]) && isObj(v) ? maxNums(out[d], v) : out[d] || v; return out; } },
+  // Actividad: cada dispositivo anota lo suyo y el día es la suma (1.71; actMergeDay, en 74-hoy.js)
+  ajedrezActividad: { obj: true, merge: (a, b) => { const out = Object.assign({}, a); for (const [d, v] of Object.entries(b)) out[d] = isObj(out[d]) && isObj(v) ? actMergeDay(out[d], v) : out[d] || v; return out; } },
   ajedrezCursos: { obj: true, merge: (a, b) => { const out = Object.assign({}, a); for (const [id, v] of Object.entries(b)) out[id] = [...new Set([...(out[id] || []), ...(v || [])])].sort((x, y) => x - y); return out; } },
   ajedrezCursosPropios: {
     merge: (a, b, tomb) => {
@@ -106,8 +108,41 @@ function syncPayload() {
   return { app: "AjedrezBase", version: 4, sync: 1, saved: new Date().toISOString(), games: games.sort(byUid), marks: marks.sort(byUid), tomb: syncTombs(), ls };
 }
 
+/* --- La misma partida cambiada en los dos dispositivos (1.71) ---
+   Gana la modificada más tarde, como siempre, pero la otra no se pierde: su PGN pasa al historial de versiones de la
+   partida (🕘 Versiones, el de la 1.60), junto con las versiones que ya tuviera cada lado. El resultado es el mismo lo
+   combine quien lo combine, y combinarlo otra vez no cambia nada (si no, los dos dispositivos se reescribirían sin fin).
+   Devuelve { rec, kept }: kept = "local" o "remote" según de qué lado era la edición guardada en el historial.
+   Al restaurar una copia de seguridad (restore) es igual, pero la versión se marca como «de la copia» (sync: 2). */
+const verKey = v => (v.t || 0) + "|" + strHash(v.pgn || "");
+const verSig = r => [r.orig ? verKey(r.orig) : "", ...(r.versions || []).map(verKey)].join(",");
+const sameGameRec = (a, b) => (a._m || 0) === (b._m || 0) && a.pgn === b.pgn && verSig(a) === verSig(b);
+function syncJoinGames(x, y, restore) {
+  const mx = x._m || 0, my = y._m || 0;
+  const yWins = my > mx || (my === mx && (y.pgn || "") > (x.pgn || ""));   // misma fecha (casi imposible): un criterio fijo
+  const win = yWins ? y : x, lose = yWins ? x : y;
+  const orig = win.orig && lose.orig ? ((lose.orig.t || 0) < (win.orig.t || 0) ? lose.orig : win.orig) : win.orig || lose.orig;
+  const seen = new Map(), add = v => { if (v && v.pgn && !seen.has(verKey(v))) seen.set(verKey(v), v); };
+  (win.versions || []).forEach(add);
+  (lose.versions || []).forEach(add);
+  let kept = null;
+  const known = pgn => pgn === win.pgn || (orig && orig.pgn === pgn) || [...seen.values()].some(v => v.pgn === pgn);
+  if (lose.pgn && !known(lose.pgn)) {
+    add({ t: lose.updated || lose._m || 0, pgn: lose.pgn, title: lose.title, plies: lose.plies, sync: restore ? 2 : 1 });
+    if (!yWins) kept = "remote";
+  }
+  const versions = [...seen.values()].sort((a, b) => (b.t || 0) - (a.t || 0) || (verKey(a) < verKey(b) ? -1 : 1)).slice(0, MAX_VERSIONS);
+  // La edición de aquí ha perdido: puede que la guardara ya el otro dispositivo al combinar (lleva «sync»). Una foto
+  // normal del historial (sin «sync») es sólo un cambio hecho después en el otro, no dos ediciones a la vez.
+  if (yWins && x.pgn !== y.pgn && versions.some(v => v.sync && v.pgn === x.pgn)) kept = "local";
+  const rec = Object.assign({}, win);
+  if (orig) rec.orig = orig; else delete rec.orig;
+  if (versions.length) rec.versions = versions; else delete rec.versions;
+  return { rec: verSig(rec) === verSig(win) ? win : rec, kept };
+}
+
 /* --- Mezcla de dos listas con «uid» --- */
-function syncMergeList(la, ra, tomb, keyOf, out) {
+function syncMergeList(la, ra, tomb, keyOf, out, join) {
   const dead = x => (tomb[x.uid] || 0) > (x._m || 0);
   const lm = new Map(la.map(x => [x.uid, x])), rm = new Map(ra.map(x => [x.uid, x]));
   // Lo mismo guardado por separado en los dos lados (otro «uid»): se queda uno solo
@@ -129,6 +164,13 @@ function syncMergeList(la, ra, tomb, keyOf, out) {
   for (const [uid, x] of lm) {
     const y = rm.get(uid);
     if (!y) { if (dead(x)) out.del.push(uid); else out.write = true; continue; }
+    if (join) {
+      const j = join(x, y);
+      if (dead(j.rec)) { out.del.push(uid); out.write = true; continue; }
+      if (!sameGameRec(j.rec, x)) out.put.push({ rec: j.rec, from: uid, kept: j.kept });
+      if (!sameGameRec(j.rec, y)) out.write = true;
+      continue;
+    }
     const pick = (y._m || 0) > (x._m || 0) ? y : x;
     if (dead(pick)) { out.del.push(uid); out.write = true; }
     else if (pick === y) out.put.push({ rec: y, from: uid });
@@ -155,7 +197,7 @@ function syncMerge(L, R, opts = {}) {
   const res = { games: { put: [], del: [], alias: new Map(), write: false }, marks: { put: [], del: [], alias: new Map(), write: false }, ls: {}, tomb, write: !!opts.restore };
   // La misma partida guardada por separado en los dos lados se queda una sola vez, pero sólo si es idéntica:
   // dos versiones con distintas notas o continuación se conservan las dos
-  syncMergeList(L.games, rGames, tomb, x => (x.sig ? x.sig + "|" + recContentSig(x) : ""), res.games);
+  syncMergeList(L.games, rGames, tomb, x => (x.sig ? x.sig + "|" + recContentSig(x) : ""), res.games, (x, y) => syncJoinGames(x, y, opts.restore));
   // Marcadores: van con su partida (que puede haber cambiado de «uid» al unificarse)
   const ga = u => res.games.alias.get(u) || u;
   const alive = new Set(L.games.map(x => ga(x.uid)));
@@ -207,10 +249,17 @@ async function syncEnsureUids() {
 async function syncApply(R, opts = {}) {
   await syncEnsureUids();
   const res = syncMerge(syncPayload(), R, opts);
-  const stats = { added: 0, updated: 0, deleted: 0, marks: 0, progress: 0 };
+  const stats = { added: 0, updated: 0, deleted: 0, marks: 0, progress: 0, kept: 0, restore: !!opts.restore };
   // Partidas
   const gid = new Map([...Lib.games.values()].map(r => [r.uid, r.id]));
-  const gPuts = res.games.put.map(p => { const c = Object.assign({}, p.rec); if (p.from != null) c.id = gid.get(p.from); if (p.from == null) stats.added++; else if (!p.same) stats.updated++; return c; });
+  let keptHere = false;
+  const gPuts = res.games.put.map(p => {
+    const c = Object.assign({}, p.rec);
+    if (p.from != null) c.id = gid.get(p.from);
+    if (p.from == null) stats.added++; else if (!p.same) stats.updated++;
+    if (p.kept) { stats.kept++; if (c.id === ui.libId && p.kept === "local") keptHere = true; }
+    return c;
+  });
   for (let k = 0; k < gPuts.length; k += 250) await DB.putMany("games", gPuts.slice(k, k + 250), { raw: true });
   gPuts.forEach(c => Lib.games.set(c.id, c));
   const gDel = res.games.del.map(u => gid.get(u)).filter(id => id != null);
@@ -242,8 +291,11 @@ async function syncApply(R, opts = {}) {
   if (res.tombChanged) syncSaveTombs(res.tomb);
   // La pantalla se pone al día sin recargar
   LocalIdx = null;
-  if (ui.libId && !Lib.games.has(ui.libId)) { ui.libId = null; toast("⚠ La partida del tablero se ha borrado en otro dispositivo.", 5000); }
-  else if (ui.libId && ui.recUpdated && Lib.games.get(ui.libId).updated > ui.recUpdated) toast("⚠ Esta partida se ha modificado en otro dispositivo. Vuelve a abrirla desde la biblioteca para ver esos cambios.", 6000);
+  // Lo que afecta a la partida del tablero va delante del resumen (syncToast); antes, el resumen lo tapaba
+  if (ui.libId && !Lib.games.has(ui.libId)) { ui.libId = null; stats.board = "⚠ La partida del tablero se ha borrado en otro dispositivo."; }
+  else if (keptHere) stats.board = opts.restore ? "⚠ La copia trae una edición más reciente de la partida del tablero. La tuya no se pierde: está en 🕘 Versiones. Vuelve a abrirla desde la biblioteca para ver la de la copia."
+    : "⚠ La partida del tablero se ha cambiado también en otro dispositivo, más tarde. Tu versión no se pierde: está en 🕘 Versiones. Vuelve a abrirla desde la biblioteca para ver la otra.";
+  else if (ui.libId && ui.recUpdated && Lib.games.get(ui.libId).updated > ui.recUpdated) stats.board = "⚠ La partida del tablero se ha modificado en otro dispositivo. Vuelve a abrirla desde la biblioteca para ver esos cambios.";
   if (stats.added || stats.updated || stats.deleted || stats.marks) { try { refreshLibraryViews(); renderMoves(); } catch (e) { console.warn(e); } }
   if (stats.progress) syncRefreshProgress(res.ls);
   return { write: res.write, stats };
@@ -264,10 +316,19 @@ function syncRefreshProgress(changed) {
     renderToday();
   } catch (e) { console.warn("Sincronización: no se pudo refrescar la pantalla:", e); }
 }
+/* El aviso al terminar: lo de la partida del tablero (si lo hay) y el resumen */
+function syncToast(head, s, empty) {
+  const t = syncStatsText(s);
+  if (s.board) toast(s.board + (t ? ` (${head}: ${t}.)` : ""), 9000);
+  else if (t) toast(`${head}: ${t}.`, 5000);
+  else if (empty) toast(empty, 5000);
+}
 function syncStatsText(s) {
   const p = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   return [s.added && p(s.added, "partida nueva", "partidas nuevas"), s.updated && p(s.updated, "actualizada", "actualizadas"), s.deleted && p(s.deleted, "borrada", "borradas"),
-    s.marks && p(s.marks, "marcador", "marcadores"), s.progress && "progreso y ajustes"].filter(Boolean).join(", ");
+    s.marks && p(s.marks, "marcador", "marcadores"), s.progress && "progreso y ajustes",
+    s.kept && (s.restore ? `${p(s.kept, "partida", "partidas")} con otra edición en la copia (la que no queda está en 🕘 Versiones)`
+      : `${p(s.kept, "partida cambiada", "partidas cambiadas")} en los dos dispositivos (la otra edición está en 🕘 Versiones)`)].filter(Boolean).join(", ");
 }
 
 /* --- El archivo vinculado --- */
@@ -329,7 +390,7 @@ async function syncNow(opts = {}) {
   }
   syncBusy = false;
   renderSync();
-  if (stats) { const t = syncStatsText(stats); if (t) toast("🔄 Sincronizado: " + t + ".", 4500); }
+  if (stats) syncToast("🔄 Sincronizado", stats);
   if (syncAgain) { syncAgain = false; if (ok) syncTouch(); }
   return ok;
 }

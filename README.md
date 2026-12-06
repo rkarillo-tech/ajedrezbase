@@ -175,9 +175,13 @@ que el usuario pide; nada se guarda sin que el usuario lo pida; reglas verificad
 ```bash
 python3 build.py                                   # genera index.html, sw.js, sf-worker.js y GUIA.md
 tests/run_all.sh rapidas                           # pruebas sin navegador: núcleo y lógica (unos segundos)
-python3 -m pip install playwright
+python3 -m pip install -r tests/requirements.txt   # la versión de Playwright que usa la integración continua
 python3 -m playwright install chromium
 tests/run_all.sh                                   # todas las pruebas (también en el navegador)
+
+# Opcional: lo esencial (importar, guardar, recargar, sin conexión y copia manual) en Firefox y WebKit (Safari)
+python3 -m playwright install firefox webkit
+python3 tests/test_app.py --navegadores firefox,webkit
 
 # Opcional: probar también con el Stockfish 19 real (sin depender de la red durante la prueba)
 npm pack stockfish@19.0.1 && mkdir -p /tmp/sf && tar xzf stockfish-19.0.1.tgz -C /tmp/sf
