@@ -7,7 +7,7 @@ function renderBoard() {
   const checkSq = !editor.active && Chess.inCheck(s) ? Chess.kingSq(s.b, s.t) : -1;
   const targets = new Map();
   if (!editor.active && ui.selected != null && settings.showLegal) for (const m of Chess.legal(s)) if (m.from === ui.selected) targets.set(m.to, m.captured !== ".");
-  const locked = !editor.active && !canUserMove();
+  const locked = !editor.active && !canUserMove() && !(SqQ.active && !SqQ.done);   // con una pregunta abierta, el tablero se toca
   const quality = !editor.active && ui.selected != null ? moveQualityFor(node, ui.selected) : null;
   // Las 64 casillas se crean una vez (o al girar el tablero, cambiar las piezas o las coordenadas);
   // después sólo se actualizan las clases y las piezas que cambian
