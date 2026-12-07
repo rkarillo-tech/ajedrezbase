@@ -214,6 +214,7 @@ function updateSaveState() {
 }
 function markDirty() {
   if (trainer.active && trainer.card) return;
+  if (Sandbox.active) { Sandbox.touched = true; return; }   // 🧪 en el modo prueba no se guarda nada: se guarda al terminar
   ui.dirty = true;
   ui.rev++;
   updateSaveState();
@@ -226,6 +227,7 @@ const scheduleLibSave = debounce(() => { if (ui.dirty && ui.libId && Lib.games.h
    así que es seguro llamarla justo antes de cambiar de partida. */
 const MAX_VERSIONS = 5;
 async function saveToLibrary(opts = {}) {
+  if (Sandbox.active) { if (!opts.silent) toast("🧪 Termina antes la prueba: lo probado no se guarda."); return null; }
   if (!Lib.ready) { toast("La biblioteca aún se está cargando…"); return null; }
   if (trainer.active && trainer.card) return null;
   const g = game, rev = ui.rev;

@@ -381,7 +381,7 @@ const requestLive = debounce(() => {
 
 /* ---------- 17. Render general ---------- */
 function saveSessionNow() {
-  if (!settings.autosave || trainer.active || (typeof Cards !== "undefined" && Cards.stash)) return;
+  if (!settings.autosave || trainer.active || Sandbox.active || (typeof Cards !== "undefined" && Cards.stash)) return;
   const ok = LS.set("ajedrezStudioCurrent", {
     pgn: Pgn.exportPgn(game, { evals: true }), path: Pgn.pathTo(cur()).slice(1).map(n => n.uci), libId: ui.libId, dirty: ui.dirty, fav: ui.fav, tags: ui.tags, flipped: ui.flipped, name: $("gameName").value
   });
@@ -396,9 +396,11 @@ const scheduleAutosave = debounce(saveSessionNow, 600);
 window.addEventListener("pagehide", saveSessionNow);
 function updateButtons() {
   const n = cur();
-  const q = quiz();
-  $("backBtn").disabled = $("startBtn").disabled = !n.parent || q;
-  $("forwardBtn").disabled = $("endBtn").disabled = !n.children.length || q;
+  const q = quiz(), nav = q && !Sandbox.active;   // en el modo prueba del entrenador también se navega
+  $("backBtn").disabled = $("startBtn").disabled = !n.parent || nav;
+  $("forwardBtn").disabled = $("endBtn").disabled = !n.children.length || nav;
+  $("sandboxBtn").disabled = q || editor.active;
+  $("sandboxBtn").classList.toggle("on", Sandbox.active);
   $("playBtn").disabled = q || !game.root.children.length;
   $("undoBtn").disabled = !n.parent || q;
   $("promoteVarBtn").disabled = !n.parent || n.parent.children[0] === n || q;
@@ -432,6 +434,8 @@ function renderGameMarks() {
 function render() {
   if (Think.node && Think.node !== cur() && !Think.busy) { $("thinkBox").hidden = true; Think.node = null; }
   if (Scan.node && Scan.node !== cur()) { $("scanBox").hidden = true; Scan.node = null; Scan.data = null; Scan.shapes = []; }
+  if (SqQ.active && SqQ.node !== cur()) sqForget();
+  if (Sandbox.active) { if (Sandbox.owner === "study") sandboxRender(); else if (Coach.active) coachPanel(); }
   if (Change.node && Change.node !== cur()) { $("changeBox").hidden = true; Change.node = null; Change.data = null; Change.shapes = []; }
   if (Talk.node && Talk.node !== cur() && !Talk.busy) { $("talkBox").hidden = true; Talk.node = null; Talk.shapes = []; }
   renderGameMarks();
@@ -483,6 +487,8 @@ function setGame(g, opts = {}) {
   Clock.shown = false;
   ui.lesson = null;
   ui.snapFor = null;
+  sandboxForget();
+  sqForget();
   game = g;
   game.current = opts.current || g.root;
   ui.selected = null;
