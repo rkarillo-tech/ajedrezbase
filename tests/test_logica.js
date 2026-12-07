@@ -747,6 +747,42 @@ seccion("💾 Borrador que no cabe en el navegador (1.71.1)", () => {
   comprobar(E.ev("ui.draftFailed") === false && ls.getItem("ajedrezStudioCurrent"), "cuando vuelve a caber, se guarda y el aviso queda listo para otra vez");
 });
 
+seccion("🔁 ¿Qué ha cambiado? La última jugada, explicada con lo que hay en el tablero (1.72.0)", () => {
+  const H = (fen, sans) => E.ev(`moveChanges(__linea(${JSON.stringify(fen)}, ${JSON.stringify(sans)})).map(x => ({ kind: x.kind, txt: x.txt, shapes: x.shapes.map(z => Chess.sqName(z.from) + Chess.sqName(z.to)) }))`);
+  const de = (L, kind) => L.find(x => x.kind === kind);
+  let L = H(null, ["e4", "e5", "Nf3"]);
+  comprobar(/Desarrolla el caballo a f3/.test(de(L, "move").txt) && /ataca el peón de e5, que no tiene defensa/.test(de(L, "threat").txt) && de(L, "threat").shapes[0] === "f3e5", "2.Cf3: desarrolla y ataca e5 (con su flecha f3 → e5)");
+  L = H(null, ["e4", "e5", "Nf3", "d6"]);
+  comprobar(/Defiende el peón de e5/.test(de(L, "defends").txt) && de(L, "defends").shapes[0] === "d6e5" && !de(L, "threat"), "2…d6: defiende e5 y no se inventa amenazas");
+  L = H(null, ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"]);
+  comprobar(/ataca el alfil de b5/.test(de(L, "threat").txt) && de(L, "threat").shapes[0] === "a6b5", "3…a6: el peón ataca el alfil de b5");
+  L = H(null, ["e4", "e5", "Bc4", "Nc6", "Qh5"]);
+  comprobar(/Amenaza mate: si no se defiende, Dxf7# sería mate/.test(de(L, "mate").txt), "3.Dh5: amenaza mate en f7");
+  L = H(null, ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7"]);
+  comprobar(/¡Jaque mate!/.test(de(L, "check").txt) && L.length === 2, "el mate se dice y no se añade nada más");
+  L = H("4k3/8/8/8/8/8/4N3/4R1K1 w - - 0 1", ["Nd4"]);
+  comprobar(/jaque a la descubierta: al apartarse, deja ver la torre de e1/.test(de(L, "check").txt) && de(L, "check").shapes[0] === "e1e8", "jaque a la descubierta, con la pieza que lo da");
+  L = H("4k3/8/8/1q3r2/8/8/2N5/4K3 w - - 0 1", ["Nd4"]);
+  comprobar(/Ataque doble: ahora ataca la dama de b5 .* y la torre de f5/.test(de(L, "threat").txt) && de(L, "threat").shapes.length === 2, "horquilla: ataque doble con dos flechas");
+  L = H("4r1k1/8/8/8/8/4N3/3B4/6K1 w - - 0 1", ["Bb4"]);
+  comprobar(/Deja sin defensa el caballo de e3, que está atacado/.test(de(L, "undefended").txt), "el alfil se va y deja sin defensa el caballo atacado");
+  L = H("6k1/4b3/8/8/8/8/8/R5K1 b - - 0 1", ["Bc5+"]);
+  comprobar(/Da jaque/.test(de(L, "check").txt) && !/descubierta/.test(de(L, "check").txt), "con negras: un jaque directo");
+  L = H(null, ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Bxc6"]);
+  comprobar(/recuperar en c6/.test(de(L, "recapture").txt) && /Al capturar, el peón de e5 se queda sin defensa/.test(de(L, "orphan").txt), "4.Axc6: se puede recuperar, pero e5 se queda sin defensor");
+  L = H(null, ["e4", "a6", "e5", "d5", "exd6"]);
+  comprobar(/peón rival de d5/.test(de(L, "move").txt) && !L.some(x => /peón de d6/.test(x.txt)), "la captura al paso, también aquí con las casillas reales");
+  // El recuadro: se abre con la jugada actual, cuenta como ayuda contra la CPU y se cierra al cambiar de posición
+  E.ev(`(() => { const n = __linea(null, ["e4", "e5", "Nf3"]); game = { root: n.parent.parent.parent, headers: {}, current: n }; ui.cpu.on = false; Object.assign(Change, { node: null, data: null, show: true }); whatChanged(); })()`);
+  comprobar(E.ev("Change.node === cur() && Change.data.length === 2") && /ataca el peón de e5/.test(E.ev(`$("changeBox").innerHTML`)) && E.ev("shapeList().some(x => x.color === 'red' && Chess.sqName(x.from) === 'f3' && Chess.sqName(x.to) === 'e5')"), "el botón abre el recuadro con sus flechas");
+  E.ev("Change.show = false; renderChange()");
+  comprobar(!E.ev("shapeList().some(x => x.color === 'red')") && /Mostrar flechas/.test(E.ev(`$("changeBox").innerHTML`)), "«Ocultar flechas» las quita sin cerrar el recuadro");
+  E.ev("Change.show = true; game.current = game.current.parent; render()");
+  comprobar(E.ev("Change.node === null && !shapeList().length") && E.ev(`$("changeBox").hidden`) === true, "al ir a otra posición, el recuadro y sus flechas se quitan");
+  E.ev("game.current = game.root; whatChanged()");
+  comprobar(E.ev("Change.node === null") && /Todavía no se ha jugado nada/.test(E.ev(`$("toast").textContent`)), "en la posición inicial no hay nada que explicar");
+});
+
 /* El entrenador con respuestas del motor fijadas: evalState devuelve lo que diga __motor(fen) */
 async function seccionAsync(nombre, fn) {
   console.log(nombre);

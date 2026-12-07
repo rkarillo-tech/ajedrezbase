@@ -1180,6 +1180,13 @@ def prueba_ayuda_contra_cpu(browser):
     pg.locator("#cpuBox [data-c=think]").click()
     pg.wait_for_function("!Think.busy", timeout=30000)
     comprobar("Piensa conmigo" in pg.inner_text("#thinkBox") and pg.evaluate("ui.cpu.helped") == 2 and "ayuda pedida 2 veces" in pg.inner_text("#cpuBox"), "«Piensa conmigo» explica la posición y se cuenta la ayuda")
+    # 1.72.0: «¿Qué ha cambiado?» explica la última jugada del rival, cuenta como ayuda y se quita al mover
+    pg.locator("#cpuBox [data-c=change]").click()
+    txt = pg.inner_text("#changeBox")
+    comprobar(pg.is_visible("#changeBox") and "El rival ha jugado 4...Cf6" in txt and "Desarrolla el caballo a f6" in txt and "No crea ninguna amenaza directa" in txt and pg.evaluate("ui.cpu.helped") == 3,
+              "«¿Qué ha cambiado?» explica la jugada del rival y se cuenta como ayuda (1.72.0)")
+    pg.keyboard.press("q")
+    comprobar(not pg.is_visible("#changeBox") and pg.evaluate("Change.node") is None, "la tecla Q lo cierra")
     # En el turno de la CPU no se puede
     pg.evaluate("$('thinkBox').hidden = true; Think.node = null; ui.cpu.thinking = true")
     pg.evaluate("thinkWithMe()")
