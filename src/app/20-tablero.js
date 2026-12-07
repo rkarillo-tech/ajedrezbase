@@ -112,6 +112,7 @@ function shapeList() {
     if (Threat.node === cur() && !quiz()) list.push({ color: "threat", from: Threat.from, to: Threat.to });
     if (DescPick.node === cur()) for (const u of DescPick.ucis) list.push({ color: "yellow", from: Chess.sqIdx(u.slice(0, 2)), to: Chess.sqIdx(u.slice(2, 4)) });
     if (Scan.node === cur() && Scan.data) for (const sh of Scan.shapes) list.push({ color: sh.color, from: Chess.sqIdx(sh.from), to: Chess.sqIdx(sh.to) });
+    if (Change.node === cur() && Change.data) for (const sh of Change.shapes) list.push(sh);
     if (ui.cpu.on && ui.cpu.coachArrow && ui.cpu.coachArrow.node === cur()) list.push({ color: "blue", from: ui.cpu.coachArrow.from, to: ui.cpu.coachArrow.to });
     if (Talk.node === cur() && (!quiz() || cpuHelpMode())) for (const sh of Talk.shapes) list.push({ color: sh.color, from: Chess.sqIdx(sh.from), to: Chess.sqIdx(sh.to) });
     if (trainer.active && trainer.hintArrow) list.push({ color: "blue", from: trainer.hintArrow.from, to: trainer.hintArrow.to });

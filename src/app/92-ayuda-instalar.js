@@ -61,7 +61,9 @@ document.addEventListener("keydown", e => {
   const k = e.key;
   if (editor.active && !["f", "F", "?"].includes(k)) return;
   if (e.repeat && "pPbBeEfFcCrR".includes(k)) return;
-  if (quiz() && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", " ", "x", "X", "t", "T", "h", "H"].includes(k)) return;
+  if (quiz() && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", " ", "x", "X"].includes(k)) return;
+  // 1.72.0: contra la CPU las ayudas también van con su tecla (como dice la ayuda); en los ejercicios, no
+  if (quiz() && !cpuHelpMode() && ["t", "T", "h", "H", "q", "Q"].includes(k)) return;
   if (k === "ArrowLeft") { stopAutoplay(); goBack(); }
   else if (k === "ArrowRight") { stopAutoplay(); goForward(); }
   else if (k === "ArrowUp") goSibling(-1);
@@ -77,6 +79,7 @@ document.addEventListener("keydown", e => {
   else if (k === "t" || k === "T") thinkWithMe();
   else if (k === "h" || k === "H") talkToPieces();
   else if (k === "l" || k === "L") readBoard();
+  else if (k === "q" || k === "Q") whatChanged();
   else if (k === "b" || k === "B") setBlind(!ui.blind);
   else if (k === "p" || k === "P") fullBoard(!ui.full);
   else if (k === "c" || k === "C") setMoveColors(!settings.moveColors);

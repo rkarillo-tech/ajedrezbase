@@ -58,6 +58,7 @@ function cmdCommands() {
     C("Habla con tus piezas", talkToPieces, { key: "H", kw: "pieza infeliz casilla sonada plan profilaxis" }),
     C("Ver amenaza del rival", showThreat, { key: "X", kw: "amenaza que quiere el rival" }),
     C("Lee el tablero", readBoard, { key: "L", kw: "metodo calculo material reyes jugadas forzadas" }),
+    C("¿Qué ha cambiado? (la última jugada, explicada)", whatChanged, { key: "Q", kw: "ultima jugada rival por que ha movido explicar ataca defiende amenaza" }),
     C("Radar de piezas en peligro", () => setRadar(!settings.radar), { key: "R", kw: "colgadas atacadas indefensas" }),
     C("Colores en las jugadas", () => setMoveColors(!settings.moveColors), { key: "C", kw: "colorear jugadas buenas malas" }),
     C("Análisis continuo (activar / pausar)", cmdToggle("liveToggle"), { key: "E", kw: "motor stockfish evaluacion" }),
@@ -117,7 +118,7 @@ function cmdCommands() {
 /* Botones y ajustes de la página que no están en la lista anterior: aparecen solos, con el título de su sección */
 function cmdScraped(known) {
   const out = [], skip = new Set(["cancelPromo", "welcomeClose", "welcomeHelp", "tabBoardBtn", "moreBtn", "startBtn", "backBtn", "forwardBtn", "endBtn", "cmdBtn", "storageRefreshBtn", "engineHelpBtn", "drawClear",
-    "thinkBtn", "talkBtn", "threatBtn", "scanBtn", "markBtn", "markBtn2", "flipBtn", "helpBtn", "toggleEditorModeBtn", "settingsBtn", "boardSizeReset"]);
+    "thinkBtn", "talkBtn", "threatBtn", "scanBtn", "changeBtn", "markBtn", "markBtn2", "flipBtn", "helpBtn", "toggleEditorModeBtn", "settingsBtn", "boardSizeReset"]);
   // Contexto: el último título (h2) anterior al botón dentro de su pestaña o modal, y la subpestaña de la biblioteca
   const ctxOf = el => {
     const box = el.closest(".tab-pane, .modal, .panel");
