@@ -783,6 +783,108 @@ seccion("🔁 ¿Qué ha cambiado? La última jugada, explicada con lo que hay en
   comprobar(E.ev("Change.node === null") && /Todavía no se ha jugado nada/.test(E.ev(`$("toast").textContent`)), "en la posición inicial no hay nada que explicar");
 });
 
+seccion("🎯 Preguntas de «toca la casilla» y tablero con el teclado (J8 + B6, 1.73.0)", () => {
+  const poner = (fen, sans) => E.ev(`(() => { const n = __linea(${JSON.stringify(fen)}, ${JSON.stringify(sans)}); game = { root: Pgn.pathTo(n)[0], headers: {}, current: n }; ui.cpu.on = false; Coach.active = false; sqForget(); closeChange(); return true; })()`);
+  const preg = () => E.ev("(() => { const q = sqQuestionFor(cur()); return q ? { kind: q.kind, q: q.q, ans: q.item.ans.map(Chess.sqName) } : null; })()");
+  poner("r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1", ["Nc7+"]);
+  let q = preg();
+  comprobar(q && q.kind === "threat" && q.ans.join() === "a8" && /pieza negra queda atacada/.test(q.q), "un jaque directo con ataque doble pregunta por la pieza atacada (a8): " + (q && q.q));
+  poner("4k3/8/8/8/4N3/8/8/4R1K1 w - - 0 1", ["Nc5+"]);
+  q = preg();
+  comprobar(q && q.kind === "check" && q.ans.join() === "e1" && /descubierta/.test(q.q), "un jaque a la descubierta pregunta qué pieza da el jaque (e1)");
+  poner("4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 1", ["dxe6"]);
+  q = preg();
+  comprobar(q && q.kind === "move" && q.ans.join() === "e5" && /al paso/.test(q.q), "la captura al paso pregunta dónde estaba el peón capturado (e5)");
+  poner(null, ["e4", "e5", "Bc4", "Nc6", "Qh5"]);
+  q = preg();
+  comprobar(q && q.kind === "mate" && q.ans.join() === "f7", "una amenaza de mate pregunta en qué casilla se daría (f7)");
+  poner(null, ["e4", "e5", "Nf3", "Nc6"]);
+  q = preg();
+  comprobar(q && q.kind === "defends" && q.ans.join() === "e5", "una defensa pregunta qué pieza defiende (e5)");
+  poner(null, ["d4", "d5"]);
+  comprobar(preg() === null, "una jugada sin nada que preguntar no hace pregunta");
+
+  // En «¿Qué ha cambiado?»: «🎯 Pregúntame» esconde la lista hasta contestar; un fallo da pista, el segundo enseña la respuesta
+  poner(null, ["e4", "e5", "Bc4", "Nc6", "Qh5"]);
+  E.ev("whatChanged()");
+  comprobar(/data-chg="ask"/.test(E.ev(`$("changeBox").innerHTML`)), "el recuadro ofrece «🎯 Pregúntame»");
+  E.ev(`sqAsk(cur(), "change")`);
+  let h = E.ev(`$("changeBox").innerHTML`);
+  comprobar(/🎯/.test(h) && !/scan-list/.test(h) && E.ev("shapeList().length") === 0, "con la pregunta abierta no se ven ni la lista ni las flechas (que tienen la respuesta)");
+  E.ev("pressSquare(Chess.sqIdx('e5'))");
+  comprobar(E.ev("SqQ.tries === 1 && !SqQ.done && SqQ.bad === Chess.sqIdx('e5')") && /Pista/.test(E.ev("SqQ.msg")), "tocar una casilla equivocada da una pista y la marca en rojo");
+  E.ev("pressSquare(Chess.sqIdx('d7'))");
+  comprobar(E.ev("SqQ.done && !SqQ.ok && sqResult() === 'miss'") && /Era f7/.test(E.ev("SqQ.msg")) && /scan-list/.test(E.ev(`$("changeBox").innerHTML`)), "al segundo fallo se enseña la respuesta y vuelve la lista");
+  comprobar(E.ev("cur().san") === "Qh5" && E.ev("ui.selected") == null, "contestar no mueve ninguna pieza ni la elige");
+  E.ev("goBack()"); E.ev("render()");
+  comprobar(!E.ev("SqQ.active"), "al cambiar de posición, la pregunta se olvida");
+  poner(null, ["e4", "e5", "Bc4", "Nc6", "Qh5"]);
+  E.ev(`sqAsk(cur(), "change")`); E.ev("sqReveal()");
+  comprobar(E.ev("SqQ.done && sqResult() === 'miss'"), "«👁 Ver la respuesta» cuenta como no vista");
+
+  // La memoria del entrenador junta las preguntas por tipo de idea
+  E.ev(`localStorage.removeItem(COACH_MEM)`);
+  E.ev(`Coach.results = [{ ex: { kind: "puzzle", pid: "x1", theme: "fork", p: null }, ok: true, solved: true, idea: { kind: "threat", res: "first" } }, { ex: { kind: "puzzle", pid: "x2", theme: "fork", p: null }, ok: true, solved: true, idea: { kind: "orphan", res: "miss" } }, { ex: { kind: "puzzle", pid: "x3", theme: "fork", p: null }, ok: true, solved: true }]; Coach.focus = { key: "tactics" }`);
+  comprobar(/1 de 2 a la primera; repasa las piezas que pierden su defensor/.test(E.ev("coachIdeaSummary(Coach.results)")), "el resumen de la clase cuenta las preguntas de la idea: " + E.ev("coachIdeaSummary(Coach.results)"));
+  E.ev("coachMemSession(); coachMemSession(); coachMemSession()");
+  const M = E.ev("coachMemSummary()");
+  const orphan = M.ideas.find(x => x.k === "orphan");
+  comprobar(orphan && orphan.n === 3 && orphan.pct === 0 && M.ideaWeak[0].k === "orphan", "la memoria guarda el acierto por tipo de idea y sabe cuál cuesta más");
+  comprobar(/lo que más te cuesta ver: <b>las piezas que pierden su defensor<\/b>/.test(E.ev("coachIdeasHtml(coachMemSummary())")), "y lo dice al empezar la clase");
+  E.ev(`localStorage.removeItem(COACH_MEM)`);
+
+  // B6: el tablero con el teclado (el foco, el tabulador y las etiquetas se prueban en el navegador)
+  poner(null, ["e4"]);
+  E.ev("ui.kbSq = null; ui.selected = null; renderBoard()");
+  E.ev("boardActivate(Chess.sqIdx('g8'))");
+  comprobar(E.ev("ui.selected === Chess.sqIdx('g8')"), "Intro (o Espacio) sobre una pieza la elige");
+  E.ev("boardActivate(Chess.sqIdx('f6'))");
+  comprobar(E.ev("cur().san") === "Nf6", "Intro sobre el destino hace la jugada");
+  E.ev("boardActivate(Chess.sqIdx('d2')); boardActivate(Chess.sqIdx('d2'))");
+  comprobar(E.ev("ui.selected") == null, "Intro otra vez sobre la pieza elegida la suelta");
+  comprobar(/^Negras: 1\. caballo a f6$/.test(E.ev("moveSpeech(cur())")), "la jugada se anuncia en palabras: " + E.ev("moveSpeech(cur())"));
+});
+
+seccion("🧭 Modo guiado contra la CPU: «¿Qué ha cambiado?» se abre solo ante una amenaza (1.73.0)", () => {
+  const prep = sans => E.ev(`(() => { const n = __linea(null, ${JSON.stringify(sans)}); game = { root: Pgn.pathTo(n)[0], headers: {}, current: n }; Object.assign(ui.cpu, { on: true, two: false, over: false, side: -1, helped: 0, helpKeys: new Set(), thinking: false }); Coach.active = false; trainer.active = false; settings.cpuGuided = true; Object.assign(Change, { node: null, data: null, auto: false }); return n; })()`);
+  prep(["e4", "Nf6"]);
+  comprobar(E.ev("cpuGuided(cur())") === true && E.ev("Change.auto && Change.node === cur()") && /Antes de jugar, decide cómo responder/.test(E.ev(`$("changeBox").innerHTML`)) && /Modo guiado/.test(E.ev(`$("changeBox").innerHTML`)), "1…Cf6 ataca el peón de e4 sin defensa: se abre solo y lo explica");
+  comprobar(E.ev("ui.cpu.helped") === 1, "cuenta como ayuda");
+  E.ev("Change.node = null; cpuGuided(cur())");
+  comprobar(E.ev("ui.cpu.helped") === 1, "una sola vez por partida");
+  prep(["e4", "e5"]);
+  comprobar(E.ev("cpuGuided(cur())") === false && E.ev("Change.node") === null && E.ev("ui.cpu.helped") === 0, "1…e5 no amenaza nada: no se abre ni cuenta como ayuda");
+  prep(["e4", "Nf6"]);
+  E.ev("settings.cpuGuided = false");
+  comprobar(E.ev("cpuGuided(cur())") === false, "desactivado, no hace nada");
+  E.ev("ui.cpu.on = false; settings.cpuGuided = false; closeChange()");
+});
+
+seccion("🧪 Probar sin tocar la partida, en el estudio (1.73.0)", () => {
+  E.ev(`(() => { const n = __linea(null, ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"]); game = { root: Pgn.pathTo(n)[0], headers: {}, current: n }; ui.cpu.on = false; Coach.active = false; trainer.active = false; ui.dirty = false; ui.libId = null; })()`);
+  const pgn0 = E.ev("Pgn.exportPgn(game)");
+  E.ev("sandboxStart('study')");
+  comprobar(E.ev("Sandbox.active && canUserMove()") && /Probando sin tocar la partida/.test(E.ev(`$("sandboxBox").innerHTML`)), "«🧪 Probar» abre el modo prueba");
+  E.ev(`playMove(Chess.parseMove(cur().state, "Ba4", "auto").move)`);
+  E.ev(`playMove(Chess.parseMove(cur().state, "Nf6", "auto").move)`);
+  E.ev("sandboxAction('base')");
+  E.ev(`playMove(Chess.parseMove(cur().state, "Bxc6", "auto").move)`);
+  comprobar(E.ev("Sandbox.created.size") === 3 && E.ev("Sandbox.base.children.length") === 2 && E.ev("ui.dirty") === false, "probar Aa4 (y …Cf6), volver y probar Axc6: tres jugadas de prueba y la partida sin marcar como cambiada");
+  E.ev("Sandbox.base.comment = 'nota'; markDirty(); saveToLibrary()");
+  comprobar(E.ev("ui.dirty") === false && E.ev("Sandbox.touched") === true && /Termina antes la prueba/.test(E.ev(`$("toast").textContent`)), "durante la prueba no se guarda nada");
+  E.ev("sandboxStop(false)");
+  comprobar(E.ev("!Sandbox.active && cur() === Pgn.mainlineFrom(game.root).pop() && cur().children.length === 0"), "al terminar, lo probado desaparece y se vuelve a donde empezó");
+  comprobar(E.ev("Pgn.exportPgn(game)") !== pgn0 && E.ev("ui.dirty") === true, "el comentario hecho en la partida de verdad sí queda, y se guarda al terminar");
+  E.ev("cur().comment = ''; ui.dirty = false");
+  comprobar(E.ev("Pgn.exportPgn(game)") === pgn0, "partida, comentarios y variantes como estaban");
+  E.ev("sandboxStart('study')");
+  E.ev(`playMove(Chess.parseMove(cur().state, "Ba4", "auto").move)`);
+  E.ev("sandboxStop(true)");
+  comprobar(E.ev("cur().san === 'Ba4' && ui.dirty === true && !Sandbox.active"), "«➕ Quedármela como variante» la conserva");
+  E.ev("sandboxStart('study'); game = Pgn.newGame(); game.current = game.root; sandboxForget()");
+  comprobar(E.ev("!Sandbox.active"), "al cambiar de partida, la prueba se olvida");
+});
+
 /* El entrenador con respuestas del motor fijadas: evalState devuelve lo que diga __motor(fen) */
 async function seccionAsync(nombre, fn) {
   console.log(nombre);
@@ -854,6 +956,40 @@ const C = k => E.ev(`Coach.${k}`);
     comprobar(!/data-co="hint"/.test(html) && /Ver la solución/.test(html), "tras la tercera pista no hay «Pista (4/3)»: el botón es «Ver la solución»");
     E.ev(`Coach.hint = 2; coachPanel()`);
     comprobar(/Pista \(3\/3\)/.test(E.ev(`$("coachBox").innerHTML`)), "antes, la tercera pista sigue ahí (3/3)");
+  });
+
+  await seccionAsync("🧪 Probar continuaciones con el motor y en el entrenador (1.73.0)", async () => {
+    E.ev(`(() => { const n = __linea(null, ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"]); game = { root: Pgn.pathTo(n)[0], headers: {}, current: n }; ui.cpu.on = false; Coach.active = false; Engine.ready = true; sandboxStart("study"); })()`);
+    motor = () => linea(["b5a4", "g8f6", "e1g1"], 30);
+    await E.ev("sandboxEngine('reply')");
+    comprobar(E.ev("cur().san === 'Ba4' && Sandbox.created.size === 1"), "«▶ Respuesta del motor» juega su jugada en la rama de prueba");
+    motor = () => linea(["g8f6", "e1g1", "f8e7"], 25);
+    await E.ev("sandboxEngine('cont')");
+    comprobar(/Desde aquí/.test(E.ev("Sandbox.answer")) && /Negras: <b>4\.\.\.Cf6<\/b>/.test(E.ev("Sandbox.answer")), "«¿Cómo sigue?» explica la continuación de esa rama");
+    let suelta;
+    motor = () => new Promise(r => { suelta = r; });
+    const p = E.ev("sandboxEngine('cont')");
+    E.ev("sandboxAction('base')");
+    suelta(linea(["g8f6"], 25));
+    await p;
+    comprobar(!E.ev("Sandbox.answer") && !E.ev("Sandbox.busy"), "una respuesta que llega tras cambiar de posición se descarta");
+    E.ev("sandboxStop(false)");
+
+    await ejercicio({ sans: ["e4", "e5", "Nf3"], best: "b8c6", cp: 20, line: ["b8c6", "f1b5"], lines: [{ pv: ["b8c6", "f1b5"], cp: 20 }] });
+    motor = () => linea(["d2d4", "e5d4"], 20);
+    await jugar("d6");
+    comprobar(E.ev("SqQ.active && SqQ.owner === 'coach' && SqQ.kind === 'defends'") && !/data-co="try"/.test(E.ev(`$("coachBox").innerHTML`)) && /🎯/.test(E.ev(`$("coachBox").innerHTML`)), "al resolver, primero la pregunta de la idea (qué defiende …d6), sin la explicación");
+    E.ev("sqAnswer(Chess.sqIdx('e5'))");
+    comprobar(E.ev("Coach.results[Coach.results.length - 1].idea.res") === "first", "el acierto a la primera queda en el ejercicio");
+    comprobar(/data-co="try"/.test(E.ev(`$("coachBox").innerHTML`)), "con el ejercicio resuelto (y la pregunta contestada) aparece «🧪 Probar continuaciones»");
+    E.ev(`coachLessonAction("try")`);
+    comprobar(E.ev("Sandbox.active && Sandbox.owner === 'coach' && canUserMove()") && /Probar la del motor/.test(E.ev(`$("coachBox").innerHTML`)), "el modo prueba va dentro del recuadro del entrenador");
+    E.ev(`playMove(Chess.parseMove(cur().state, "d4", "auto").move)`);
+    E.ev("sandboxAction('engine')");
+    comprobar(E.ev("cur().parent === Coach.ex.node && cur().uci === 'b8c6' && Sandbox.created.size === 2"), "«⇄ Probar la del motor» vuelve a la posición del ejercicio y juega …Cc6");
+    E.ev("sandboxAction('stop')");
+    comprobar(E.ev("!Sandbox.active && cur() === Coach.played.node && Coach.ex.node.children.length === 1 && Coach.played.node.children.length === 0"), "al terminar, el ejercicio queda como estaba, con tu jugada");
+    E.ev("Coach.active = false");
   });
 
   await seccionAsync("🎓 Modo profesor contra la CPU en una apertura con nombre (1.71.1)", async () => {

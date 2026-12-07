@@ -61,7 +61,7 @@ document.addEventListener("keydown", e => {
   const k = e.key;
   if (editor.active && !["f", "F", "?"].includes(k)) return;
   if (e.repeat && "pPbBeEfFcCrR".includes(k)) return;
-  if (quiz() && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", " ", "x", "X"].includes(k)) return;
+  if (quiz() && !(Sandbox.active && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(k)) && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", " ", "x", "X"].includes(k)) return;
   // 1.72.0: contra la CPU las ayudas también van con su tecla (como dice la ayuda); en los ejercicios, no
   if (quiz() && !cpuHelpMode() && ["t", "T", "h", "H", "q", "Q"].includes(k)) return;
   if (k === "ArrowLeft") { stopAutoplay(); goBack(); }

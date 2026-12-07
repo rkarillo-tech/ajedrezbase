@@ -1,17 +1,18 @@
 /* ---------- 9. Renderizado del tablero ---------- */
 const boardEl = $("board");
-const boardCache = { key: "", els: [], pieces: [] };
+const boardCache = { key: "", els: [], pieces: [], labels: [] };
 function renderBoard() {
   const s = viewState(), node = cur();
   const last = !editor.active && !ui.visBoard && node.move ? node.move : null;
   const checkSq = !editor.active && Chess.inCheck(s) ? Chess.kingSq(s.b, s.t) : -1;
   const targets = new Map();
   if (!editor.active && ui.selected != null && settings.showLegal) for (const m of Chess.legal(s)) if (m.from === ui.selected) targets.set(m.to, m.captured !== ".");
-  const locked = !editor.active && !canUserMove();
+  const locked = !editor.active && !canUserMove() && !(SqQ.active && !SqQ.done);   // con una pregunta abierta, el tablero se toca
   const quality = !editor.active && ui.selected != null ? moveQualityFor(node, ui.selected) : null;
   // Las 64 casillas se crean una vez (o al girar el tablero, cambiar las piezas o las coordenadas);
   // después sólo se actualizan las clases y las piezas que cambian
   const key = `${ui.flipped}|${settings.pieceStyle}|${settings.coords}`;
+  const hadFocus = boardEl.contains(document.activeElement);
   if (boardCache.key !== key || boardEl.children.length !== 64) {
     const frag = document.createDocumentFragment();
     boardCache.els = []; boardCache.pieces = [];
@@ -30,7 +31,10 @@ function renderBoard() {
     }
     boardEl.replaceChildren(frag);
     boardCache.key = key;
+    boardCache.labels = [];
   }
+  // B6 (1.73.0): una sola casilla entra en el orden del tabulador (la del cursor del teclado); las flechas mueven el cursor
+  const kb = kbCursor(s, last);
   boardEl.querySelectorAll(".sq-badge").forEach(x => x.remove());
   for (let d = 0; d < 64; d++) {
     const r = d >> 3, c = d & 7;
@@ -42,16 +46,23 @@ function renderBoard() {
     if (checkSq === i) cls += " in-check";
     if ((trainer.active && trainer.hintSq === i) || (Retry.active && Retry.hintSq === i) || (Coach.active && Coach.hintSq === i) || (Guess.active && Guess.hintSq === i)) cls += " hint-sq";
     if (Vis.marks.ok === i) cls += " vis-ok";
-    if (Vis.marks.bad === i) cls += " vis-bad";
+    if (Vis.marks.bad === i || SqQ.bad === i) cls += " vis-bad";
+    if (SqQ.good.includes(i)) cls += " vis-ok";
     if (targets.has(i)) { cls += targets.get(i) ? " target occupied" : " target"; const q = quality && quality.get(i); if (q) cls += " " + q.cls; }
     if (!locked && !editor.active && p !== "." && Chess.color(p) === s.t) cls += " has-own";
     if (el.className !== cls) el.className = cls;   // también limpia marcas temporales (arrastre, destello de error)
     if (boardCache.pieces[d] !== p) {
       el.firstChild.innerHTML = getPieceHTML(p, settings.pieceStyle);
-      el.setAttribute("aria-label", Chess.sqName(i) + (p !== "." ? ", " + PIECE_LABEL[p] : ""));
       boardCache.pieces[d] = p;
     }
+    // La etiqueta para el lector de pantalla: casilla, pieza y, si hay una pieza elegida, si se puede ir ahí
+    const label = Chess.sqName(i) + (p !== "." ? ", " + PIECE_LABEL[p] : ", vacía") + (ui.selected === i ? ", elegida" : "") + (targets.has(i) ? ", se puede mover aquí" : "");
+    if (boardCache.labels[d] !== label) { el.setAttribute("aria-label", label); boardCache.labels[d] = label; }
+    const tab = i === kb ? "0" : "-1";
+    if (el.getAttribute("tabindex") !== tab) el.setAttribute("tabindex", tab);
+    if (ui.selected === i) el.setAttribute("aria-selected", "true"); else el.removeAttribute("aria-selected");
   }
+  if (hadFocus && !boardEl.contains(document.activeElement)) { const f = boardEl.querySelector(`.square[data-sq="${kb}"]`); if (f) f.focus({ preventScroll: true }); }
   boardEl.classList.toggle("editor-cursor", editor.active);
   boardEl.classList.toggle("locked", locked && !Vis.active);
   boardEl.classList.toggle("blind", !!ui.blind && !ui.peek && !editor.active);
@@ -68,6 +79,8 @@ function renderBoard() {
   moveQPaint();
   const prev = ui.prevRenderNode;
   ui.prevRenderNode = editor.active ? null : node;
+  // Con el foco en el tablero (teclado), se anuncia cada jugada nueva: la tuya, la del rival o al recorrer la partida
+  if (prev && prev !== node && !editor.active && ui.kbBoard && boardEl.contains(document.activeElement) && node.move && node.parent) boardSay(moveSpeech(node));
   if (prev && prev !== node && !editor.active && settings.animate && !ui.noAnimOnce && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) {
     if (node.parent === prev && node.move) animateMove(node.move, 1);
     else if (prev.parent === node && prev.move) animateMove(prev.move, -1);
@@ -112,11 +125,12 @@ function shapeList() {
     if (Threat.node === cur() && !quiz()) list.push({ color: "threat", from: Threat.from, to: Threat.to });
     if (DescPick.node === cur()) for (const u of DescPick.ucis) list.push({ color: "yellow", from: Chess.sqIdx(u.slice(0, 2)), to: Chess.sqIdx(u.slice(2, 4)) });
     if (Scan.node === cur() && Scan.data) for (const sh of Scan.shapes) list.push({ color: sh.color, from: Chess.sqIdx(sh.from), to: Chess.sqIdx(sh.to) });
-    if (Change.node === cur() && Change.data) for (const sh of Change.shapes) list.push(sh);
+    if (Change.node === cur() && Change.data && !(SqQ.active && SqQ.owner === "change" && !SqQ.done)) for (const sh of Change.shapes) list.push(sh);   // las flechas no chivan la respuesta
+    if (SqQ.active && SqQ.node === cur()) for (const sh of SqQ.shapes) list.push(sh);
     if (ui.cpu.on && ui.cpu.coachArrow && ui.cpu.coachArrow.node === cur()) list.push({ color: "blue", from: ui.cpu.coachArrow.from, to: ui.cpu.coachArrow.to });
     if (Talk.node === cur() && (!quiz() || cpuHelpMode())) for (const sh of Talk.shapes) list.push({ color: sh.color, from: Chess.sqIdx(sh.from), to: Chess.sqIdx(sh.to) });
     if (trainer.active && trainer.hintArrow) list.push({ color: "blue", from: trainer.hintArrow.from, to: trainer.hintArrow.to });
-    if (Coach.active) for (const a of Coach.arrows) list.push(a);
+    if (Coach.active && (!Sandbox.active || cur() === Sandbox.base)) for (const a of Coach.arrows) list.push(a);   // las del ejercicio, no en otras posiciones de la prueba
     if (Struct.shown && Struct.shown.node === cur()) for (const q of Struct.shown.squares) list.push({ color: "yellow", from: q, to: q });
     if (Retry.active) {
       // La jugada que se hizo en la partida (el error), como referencia mientras se busca la buena
@@ -159,6 +173,7 @@ const shapeColor = e => (e.shiftKey && e.altKey ? "yellow" : e.shiftKey ? "red" 
 /* ---------- 10. Interacción con el tablero (clic, arrastre, flechas) ---------- */
 function canUserMove() {
   if (ui.cpu.thinking || trainer.busy || Vis.active) return false;
+  if (Sandbox.active) return !Sandbox.busy;   // 🧪 modo prueba: se mueven los dos bandos
   if (Guess.active) return Guess.state === "ask" && !Guess.busy && cur().state.t === Guess.side;
   if (Retry.active) return !Retry.busy && Retry.state !== "solved" && Retry.state !== "shown";
   if (Coach.active) return !Coach.busy && Coach.state === "ask";
@@ -209,6 +224,7 @@ boardEl.addEventListener("pointerdown", e => {
 /* Pulsar una casilla (en el tablero plano o en el 3D): mover la pieza elegida o elegir otra. Devuelve true si queda una pieza elegida */
 function pressSquare(i) {
   if (Vis.active) { visAnswer(i); return false; }
+  if (SqQ.active && !SqQ.done) { sqAnswer(i); return false; }   // J8: una pregunta de «toca la casilla»
   const s = cur().state;
   if (!canUserMove()) {
     if (ui.cpu.thinking) toast("La CPU está pensando…");
@@ -220,6 +236,75 @@ function pressSquare(i) {
   if (ui.selected != null) { ui.selected = null; renderBoard(); }
   return false;
 }
+/* ---------- B6 (1.73.0): el tablero con el teclado y con lector de pantalla ----------
+   Con el tabulador se entra en el tablero; las flechas mueven el cursor por las casillas (también con el tablero girado),
+   Intro o Espacio eligen la pieza y luego la casilla de destino, Escape suelta la pieza y Inicio / Fin van a la primera o
+   la última casilla de la fila. Cada casilla dice su nombre, su pieza y si se puede mover ahí; la pieza elegida, las
+   jugadas (también la respuesta del rival) y las respuestas a las preguntas se anuncian en una región «aria-live».
+   Si se llega al tablero con el ratón, las flechas siguen recorriendo la partida, como siempre. */
+function kbCursor(s, last) {
+  if (ui.kbSq != null && !(ui.kbSq & 0x88)) return ui.kbSq;
+  if (last) return last.to;
+  return ui.flipped ? 7 : 112;   // la esquina de abajo a la izquierda (a1, o h8 con el tablero girado)
+}
+function boardSay(text) {
+  const el = $("boardLive");
+  if (!el) return;
+  el.textContent = "";
+  setTimeout(() => { el.textContent = text; }, 30);   // vaciar y volver a escribir: así se repite aunque el texto sea igual
+}
+function moveSpeech(node) {
+  const st = node.parent.state, txt = numPrefix(st) + formatSan(node.san, settings.lang, st.t);
+  const g = gameStatus(node);
+  return `${st.t === 1 ? "Blancas" : "Negras"}: ${chessToSpeech(txt)}${g.over && g.text ? `. ${g.text}` : ""}`;
+}
+function focusSquare(i) {
+  ui.kbSq = i;
+  renderBoard();
+  const el = boardEl.querySelector(`.square[data-sq="${i}"]`);
+  if (el) el.focus({ preventScroll: false });
+}
+function boardActivate(i) {
+  if (editor.active) { editorClick(i); return; }
+  if (SqQ.active && !SqQ.done) { sqAnswer(i); return; }
+  const before = cur(), s = before.state, sel = ui.selected;
+  if (sel === i) { ui.selected = null; renderBoard(); boardSay("Pieza soltada."); return; }
+  const picked = pressSquare(i);
+  if (cur() !== before || $("promoModal").classList.contains("open")) return;   // la jugada se anuncia al dibujar el tablero
+  if (picked) {
+    const n = Chess.legal(s).filter(m => m.from === i).length;
+    boardSay(`Elegida: ${PIECE_LABEL[s.b[i]]} de ${Chess.sqName(i)}. ${n ? `Tiene ${n} jugada${n === 1 ? "" : "s"}: elige la casilla de destino.` : "No tiene ninguna jugada legal."}`);
+  } else if (sel != null) boardSay("Esa jugada no es legal: pieza soltada.");
+  else if (canUserMove() && s.b[i] !== ".") boardSay(`Es el turno de las ${s.t === 1 ? "blancas" : "negras"}.`);
+}
+// Con el ratón o el dedo se deja el modo teclado (la pulsación puede no mover el foco: se quita para que las flechas recorran la partida)
+boardEl.addEventListener("pointerdown", () => {
+  ui.kbPointer = true;
+  ui.kbBoard = false;
+  if (boardEl.contains(document.activeElement)) document.activeElement.blur();
+}, true);
+boardEl.addEventListener("focusin", e => {
+  ui.kbBoard = !ui.kbPointer;
+  ui.kbPointer = false;
+  const sq = e.target.closest(".square");
+  if (sq) ui.kbSq = +sq.dataset.sq;
+});
+boardEl.addEventListener("keydown", e => {
+  const el = e.target.closest(".square");
+  if (!el || !ui.kbBoard || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key, d = boardCache.els.indexOf(el);
+  if (d < 0) return;
+  const r = d >> 3, c = d & 7;
+  const go = { ArrowUp: [r - 1, c], ArrowDown: [r + 1, c], ArrowLeft: [r, c - 1], ArrowRight: [r, c + 1], Home: [r, 0], End: [r, 7] }[k];
+  if (go) {
+    const [nr, nc] = go;
+    if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) focusSquare(+boardCache.els[nr * 8 + nc].dataset.sq);
+  } else if (k === "Enter" || k === " ") boardActivate(+el.dataset.sq);
+  else if (k === "Escape" && ui.selected != null) { ui.selected = null; renderBoard(); boardSay("Pieza soltada."); }
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+});
 window.addEventListener("pointermove", e => {
   if (ui.drawStart) {
     const over = sqFromPoint(e.clientX, e.clientY);
@@ -333,6 +418,7 @@ function soundFor(node) {
 function playMove(move, who = "user") {
   // 📜 Eligiendo entre las lecturas de una jugada descriptiva ambigua: jugar una de ellas en el tablero la elige
   if (DescPick.node && who === "user" && DescPick.node === cur() && DescPick.ucis.includes(Chess.uci(move))) { descPickChoose(Chess.uci(move)); return; }
+  if (Sandbox.active && who === "user") { sandboxMove(move); return; }
   if (Retry.active && who === "user") { retryMove(move); return; }
   if (Coach.active && who === "user") { coachMove(move); return; }
   if (trainer.active && who === "user") { trainerUserMove(move); return; }

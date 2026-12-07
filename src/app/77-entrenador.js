@@ -49,8 +49,13 @@ function coachMemSummary(now = Date.now()) {
   for (const ses of recent) for (const [k, v] of Object.entries(ses.th || {})) { const x = by[k] = by[k] || { k, tries: 0, ok: 0 }; x.tries += v[0] || 0; x.ok += v[1] || 0; }
   const themes = Object.values(by).filter(x => COACH_FOCUS[x.k]).map(x => Object.assign(x, { pct: Math.round(100 * x.ok / x.tries) }));
   const weak = themes.filter(x => x.tries >= 4 && x.pct < 60).sort((a, b) => a.pct - b.pct || b.tries - a.tries);
+  // J8: las preguntas de la idea, por tipo (piezas atacadas, mates, jaques a la descubierta…)
+  const iq = {};
+  for (const ses of recent) for (const [k, v] of Object.entries(ses.iq || {})) { const x = iq[k] = iq[k] || { k, n: 0, ok: 0 }; x.n += v[0] || 0; x.ok += v[1] || 0; }
+  const ideas = Object.values(iq).filter(x => SQQ_NAMES[x.k] && x.n).map(x => Object.assign(x, { pct: Math.round(100 * x.ok / x.n) }));
+  const ideaWeak = ideas.filter(x => x.n >= 3 && x.pct < 60).sort((a, b) => a.pct - b.pct || b.n - a.n);
   const retry = Object.entries(m.retry).filter(([, r]) => !r.done).map(([key, r]) => Object.assign({ key }, r));
-  return { sessions: recent.length, total: m.sessions.length, last: m.sessions.length ? m.sessions[m.sessions.length - 1] : null, themes, weak, retry, due: retry.filter(r => r.due <= now).sort((a, b) => a.due - b.due) };
+  return { sessions: recent.length, total: m.sessions.length, last: m.sessions.length ? m.sessions[m.sessions.length - 1] : null, themes, weak, ideas, ideaWeak, retry, due: retry.filter(r => r.due <= now).sort((a, b) => a.due - b.due) };
 }
 function coachMemRecord(ex, perfect) {
   const m = coachMem(), key = coachRetryKey(ex), now = Date.now(), r = m.retry[key];
@@ -64,7 +69,9 @@ function coachMemSession() {
   if (!R.length) return;
   const m = coachMem(), th = {};
   for (const r of R) { const k = coachFocusOf(r.ex), x = th[k] = th[k] || [0, 0]; x[0]++; if (r.ok) x[1]++; }
-  m.sessions.push({ t: Date.now(), focus: Coach.focus.key, n: R.length, ok: R.filter(r => r.ok).length, solved: R.filter(r => r.solved).length, th });
+  const iq = {};
+  for (const r of R) if (r.idea) { const x = iq[r.idea.kind] = iq[r.idea.kind] || [0, 0]; x[0]++; if (r.idea.res === "first") x[1]++; }
+  m.sessions.push(Object.assign({ t: Date.now(), focus: Coach.focus.key, n: R.length, ok: R.filter(r => r.ok).length, solved: R.filter(r => r.solved).length, th }, Object.keys(iq).length ? { iq } : {}));
   coachMemSave(m);
 }
 const coachIn = t => { const d = Math.ceil((t - Date.now()) / 864e5); return d <= 0 ? "hoy" : d === 1 ? "mañana" : `dentro de ${d} días`; };
@@ -161,7 +168,15 @@ function coachMemHtml(M) {
   const th = M.themes.slice().sort((a, b) => a.pct - b.pct).slice(0, 3).map(x => `${COACH_FOCUS[x.k].icon} ${esc(COACH_FOCUS[x.k].name)}: ${x.pct} %`).join(" · ");
   const next = M.retry.length && !M.due.length ? Math.min(...M.retry.map(r => r.due)) : 0;
   return `<div><b>Lo que recuerdo de tus clases:</b> ${M.sessions} en los últimos 30 días (la última, ${coachDays(M.last.t)}: ${M.last.ok} de ${M.last.n} a la primera)${th ? ` · acierto a la primera: ${th}` : ""}.
+    ${coachIdeasHtml(M)}
     ${M.due.length ? `<b>🔁 Hoy repetimos ${M.due.length} ${M.due.length === 1 ? "posición" : "posiciones"} que fallaste.</b>` : next ? (M.retry.length === 1 ? `La posición que fallaste volverá ${coachIn(next)}.` : `Las ${M.retry.length} posiciones que fallaste volverán ${coachIn(next)}.`) : ""}</div>`;
+}
+function coachIdeasHtml(M) {
+  const I = M.ideas || [];
+  if (!I.length) return "";
+  const n = I.reduce((a, x) => a + x.n, 0), ok = I.reduce((a, x) => a + x.ok, 0);
+  const w = (M.ideaWeak || [])[0];
+  return `🎯 Al comprobar la idea tocando casillas: ${ok} de ${n} a la primera${w ? `; lo que más te cuesta ver: <b>${esc(SQQ_NAMES[w.k])}</b> (${w.pct} %)` : ""}.`;
 }
 async function coachStart(opts = {}) {
   routeEvent("coach-start");
@@ -324,6 +339,8 @@ async function coachSolved(move, san, loss, ev = null, reply = null) {
   }
   coachPanel();
   coachExplain();
+  // J8 (1.73.0): antes de leer la explicación, una pregunta para tocar la casilla que demuestra que se ha visto la idea
+  if (Coach.active && Coach.state === "solved" && cur() === child) sqAsk(child, "coach");
 }
 function coachShowSolution() {
   const ex = Coach.ex, s = ex.node.state;
@@ -351,6 +368,11 @@ function coachWhyGood(ex) {
 function coachExplain() {
   const why = String(Coach.why || ($("coachWhy") && $("coachWhy").value) || "").trim();
   if (why) { Coach.explain += `<div class="small">💭 Tu idea: «${esc(why)}». Compárala con la línea del motor: ¿coincide el plan?</div>`; coachPanel(); }
+}
+/* J8: el resultado de la pregunta de la idea, en el ejercicio y (al terminar la clase) en la memoria, por tipo de idea */
+function coachIdeaResult(kind, res) {
+  const r = Coach.results[Coach.results.length - 1];
+  if (r && r.ex === Coach.ex && !r.idea) r.idea = { kind, res };
 }
 /* Lo resuelto cuenta para los repasos: los errores de tus partidas y los problemas (con tu nivel) */
 function coachRecord(perfect) {
@@ -448,7 +470,7 @@ function coachFollowLocal(kind) {
   Coach.chat.push({ q, a, plain: a.replace(/<[^>]+>/g, " ") });
   coachPanel();
 }
-function coachNext() { Coach.i++; Coach.why = ""; if ($("coachWhy")) $("coachWhy").value = ""; coachShow(); }
+function coachNext() { if (SqQ.active) sqForget(); if (Sandbox.active) sandboxStop(false); Coach.i++; Coach.why = ""; if ($("coachWhy")) $("coachWhy").value = ""; coachShow(); }
 
 async function coachSummary() {
   Coach.state = "summary";
@@ -463,11 +485,21 @@ async function coachSummary() {
   const back = R.filter(r => !r.ok).length, rep = R.filter(r => r.again), repOk = rep.filter(r => r.ok).length;
   Coach.summary = `<b>${ok} de ${R.length}</b> a la primera y sin pistas, ${solved} resuelta${solved === 1 ? "" : "s"} en total. Nivel de los problemas al terminar: ≈ ${Math.round(Coach.target)}.<br>Mi consejo: ${esc(next)}.`
     + (rep.length ? (rep.length === 1 ? `<br>🔁 La posición que repetías de otra clase ${repOk ? "ya te sale" : "todavía no te sale"} a la primera.` : `<br>🔁 De las ${rep.length} posiciones que repetías de otras clases, ${repOk} ya te ${repOk === 1 ? "sale" : "salen"} a la primera.`) : "")
+    + coachIdeaSummary(R)
     + (back ? (back === 1 ? `<br>📅 La que no te ha salido a la primera volverá dentro de ${COACH_RETRY_DAYS} días.` : `<br>📅 Las ${back} que no te han salido a la primera volverán dentro de ${COACH_RETRY_DAYS} días.`) : "");
   renderShapes();
   coachPanel();
 }
+function coachIdeaSummary(R) {
+  const Q = R.filter(r => r.idea);
+  if (!Q.length) return "";
+  const first = Q.filter(r => r.idea.res === "first").length, miss = Q.filter(r => r.idea.res === "miss");
+  const hard = miss.length ? [...new Set(miss.map(r => SQQ_NAMES[r.idea.kind]))].join(", ") : "";
+  return `<br>🎯 Al comprobar la idea: ${first} de ${Q.length} a la primera${hard ? `; repasa ${esc(hard)}` : ""}.`;
+}
 function coachEnd(silent) {
+  if (SqQ.active) sqForget();
+  if (Sandbox.active) sandboxStop(false);
   Coach.token++;
   Coach.active = false;
   Coach.state = "";
@@ -498,8 +530,12 @@ function coachPanel(wait) {
     if (Coach.ideaText && Coach.state === "ask") html += `<div class="coach-hint coach-idea">${Coach.ideaText}</div>`;
     if (Coach.hintText && Coach.state === "ask") html += `<div class="coach-hint">${Coach.hintText}</div>`;
     if (Coach.state === "checking") html += `<div class="small">⏳ Comprobando tu jugada con ${esc(Engine.name || "el motor")}…</div>`;
-    if ((Coach.state === "solved" || Coach.state === "shown") && Coach.explain) html += `<div class="coach-msg">${Coach.explain}</div>`;
-    if (Coach.state === "solved" || Coach.state === "shown") {
+    // J8: con la pregunta de la idea abierta, la explicación (que tiene la respuesta) espera a que se conteste
+    const asking = SqQ.active && SqQ.owner === "coach", hide = asking && !SqQ.done;
+    if (asking) html += sqHtml();
+    if ((Coach.state === "solved" || Coach.state === "shown") && Coach.explain && !hide) html += `<div class="coach-msg">${Coach.explain}</div>`;
+    if ((Coach.state === "solved" || Coach.state === "shown") && Sandbox.active && Sandbox.owner === "coach") html += `<div class="coach-sandbox">${sandboxHtml()}</div>`;
+    else if ((Coach.state === "solved" || Coach.state === "shown") && !hide) {
       for (const c of Coach.chat || []) html += `<div class="coach-q small">❓ ${esc(c.q)}</div><div class="coach-msg coach-answer">${c.a}</div>`;
       if (Coach.chatBusy) html += `<div class="small">⏳ El motor estudia la jugada…</div>`;
       const chips = (Coach.tries || []).slice(-2).map(t => [`¿Por qué no ${t}?`, `¿Por qué no era buena ${t}?`]);
@@ -509,6 +545,7 @@ function coachPanel(wait) {
     html += `<div class="controls">`;
     // 1.71.1: tras la tercera pista ya no hay «Pista (4/3)»: lo siguiente es la solución
     if (Coach.state === "ask") html += `${Coach.hint < 3 ? `<button class="sm-btn" data-co="hint">💡 Pista${Coach.hint ? ` (${Coach.hint + 1}/3)` : ""}</button>` : ""}<button class="sm-btn${Coach.hint >= 3 ? " primary" : ""}" data-co="show">👁 ${Coach.hint >= 3 ? "Ver la solución" : "Solución"}</button><button class="sm-btn" data-co="skip">⏭ Saltar</button>`;
+    if ((Coach.state === "solved" || Coach.state === "shown") && !Sandbox.active && !hide) html += `<button class="sm-btn" data-co="try" title="Prueba continuaciones en el tablero (tuyas, del rival o del motor) sin tocar el ejercicio, y vuelve cuando quieras">🧪 Probar continuaciones</button>`;
     if (Coach.state === "solved" || Coach.state === "shown") html += `<button class="sm-btn primary" data-co="next">${Coach.i + 1 < n ? "Siguiente ▶" : "Ver el resumen ▶"}</button>`;
     html += `<button class="sm-btn danger" data-co="end">⏹ Terminar</button></div>`;
   }
@@ -516,6 +553,8 @@ function coachPanel(wait) {
   box.innerHTML = html;
   box.querySelectorAll("[data-co]").forEach(b => b.onclick = () => coachLessonAction(b.dataset.co));
   box.querySelectorAll("[data-co-q]").forEach(b => b.onclick = () => coachFollow(b.dataset.coQ));
+  wireSandbox(box);
+  wireSqQ(box);
   const ask = $("coachAsk");
   if (ask) ask.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); coachFollow(ask.value); } };
   const w = $("coachWhy");
@@ -525,6 +564,7 @@ function coachLessonAction(a) {
   if (a === "ask") coachFollow($("coachAsk") && $("coachAsk").value);
   else if (a === "idea") coachIdea();
   else if (a === "alts" || a === "cont") coachFollowLocal(a);
+  else if (a === "try") sandboxStart("coach");
   else if (a === "hint") coachHint();
   else if (a === "show") coachShowSolution();
   else if (a === "skip") { if (Coach.state === "ask") { coachRecord(false); Coach.streak = 0; } coachNext(); }

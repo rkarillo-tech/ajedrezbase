@@ -127,6 +127,10 @@ main {
 .board.vis-hide .piece-holder, .board.vis-hide .coord { visibility: hidden; }
 .square.vis-ok { box-shadow: inset 0 0 0 4px rgba(76,175,80,.95); }
 .square.vis-bad { box-shadow: inset 0 0 0 4px rgba(239,83,80,.95); }
+/* B6: el cursor del teclado en el tablero (sólo cuando se llega con el teclado) */
+.square:focus { outline: none; }
+.square:focus-visible { outline: 3px solid #ffca28; outline-offset: -3px; z-index: 3; }
+.sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .vis-line { font-family: ui-monospace, monospace; font-size: 1rem; font-weight: 700; margin: 4px 0; word-spacing: 2px; }
 .vis-big { font-size: 1.6rem; font-weight: 800; text-align: center; margin: 4px 0; letter-spacing: 1px; }
 .vis-choices { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
@@ -266,8 +270,8 @@ main {
 .board-side > :is(#navControls, #drawBar, #autoSpeedRow) { order: 1; }   /* la navegación, justo debajo del tablero (sin tener que bajar con la rueda) */
 .board-side > #statusText { order: 2; }
 .board-side > #coachBox { order: 0; }   /* el entrenador, siempre pegado al tablero */
-.board-side > :is(#retryBox, #cpuBox, #guessBox, #visBox, #scanBox, #changeBox, #descPick) { order: 3; }
-@media (min-width: 981px) { .board-side > :is(#retryBox, #cpuBox, #guessBox, #visBox, #scanBox, #changeBox, #descPick) { order: 0; } }   /* en el ordenador, lo que se está haciendo va pegado al tablero, antes de la navegación */
+.board-side > :is(#retryBox, #cpuBox, #guessBox, #visBox, #scanBox, #changeBox, #sandboxBox, #descPick) { order: 3; }
+@media (min-width: 981px) { .board-side > :is(#retryBox, #cpuBox, #guessBox, #visBox, #scanBox, #changeBox, #sandboxBox, #descPick) { order: 0; } }   /* en el ordenador, lo que se está haciendo va pegado al tablero, antes de la navegación */
 .b3-custom { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 2px; }
 .b3-custom label { display: flex; align-items: center; gap: 6px; font-size: .85rem; }
 .b3-custom input[type=color] { width: 38px; height: 26px; padding: 0; border: 1px solid var(--border); background: none; }
@@ -858,7 +862,7 @@ mark { background: #ffd54f; color: #111; border-radius: 2px; padding: 0 1px; }
   #navControls { order: 1; }
   #drawBar { order: 1; }
   #statusText { order: 2; }
-  #retryBox, #cpuBox, #guessBox, #visBox, #lessonBox, #trainFeedback, #trainSessionBtns, #scanBox, #changeBox, #descPick { order: 3; }
+  #retryBox, #cpuBox, #guessBox, #visBox, #lessonBox, #trainFeedback, #trainSessionBtns, #scanBox, #changeBox, #sandboxBox, #descPick { order: 3; }
   #coachBox { order: 0; }
   #flowGuide { order: 4; }
   #moves { order: 4; max-height: 32vh; }
@@ -913,7 +917,7 @@ mark { background: #ffd54f; color: #111; border-radius: 2px; padding: 0 1px; }
   #playBtn { font-size: .74rem; }
   #drawBar { order: 1; margin-top: 3px; }
   #statusText { order: 2; margin-top: 3px; }
-  #retryBox, #cpuBox, #guessBox, #visBox, #lessonBox, #trainFeedback, #trainSessionBtns, #scanBox, #changeBox, #descPick { order: 3; }
+  #retryBox, #cpuBox, #guessBox, #visBox, #lessonBox, #trainFeedback, #trainSessionBtns, #scanBox, #changeBox, #sandboxBox, #descPick { order: 3; }
   #coachBox { order: 0; }
   #flowGuide { order: 4; }
   #moves { order: 4; max-height: 52vh; max-height: 52dvh; min-height: 90px; margin-top: 4px; }
@@ -988,7 +992,7 @@ body.board-full :is(#navControls, #drawBar, #autoSpeedRow) { order: 1; }
 body.board-full #navControls { margin-top: 0; }
 body.board-full #statusText { order: 2; }
 body.board-full #coachBox { order: 0; }
-body.board-full :is(#retryBox, #cpuBox, #guessBox, #visBox, #lessonBox, #trainFeedback, #trainSessionBtns, #scanBox, #changeBox, #descPick) { order: 3; }
+body.board-full :is(#retryBox, #cpuBox, #guessBox, #visBox, #lessonBox, #trainFeedback, #trainSessionBtns, #scanBox, #changeBox, #sandboxBox, #descPick) { order: 3; }
 body.board-full :is(#flowGuide, #moves) { order: 4; }
 body.board-full :is(#varControls, #gameMarksBox) { order: 5; }
 body.board-full #typeMoveRow { order: 6; }
@@ -1059,7 +1063,8 @@ body.board-full #exportControls { order: 10; }
       </div>
 
       <div class="board-wrap" id="boardWrap">
-        <div id="board" class="board" role="grid" aria-label="Tablero de ajedrez"></div>
+        <div id="board" class="board" role="grid" aria-label="Tablero de ajedrez. Flechas para moverte por las casillas; Intro o Espacio para elegir la pieza y su destino; Escape para soltarla"></div>
+        <div id="boardLive" class="sr-only" aria-live="polite" aria-atomic="true"></div>
         <svg id="drawingLayer" class="drawing-layer" viewBox="0 0 800 800" aria-hidden="true">
           <defs>
             <marker id="ah-green" markerWidth="4" markerHeight="4" refX="2.05" refY="2" orient="auto"><path d="M0,0 V4 L3,2 Z" fill="rgba(76,175,80,0.9)"/></marker>
@@ -1135,6 +1140,7 @@ body.board-full #exportControls { order: 10; }
     <div id="talkBox" class="retry-box think-box talk-box" hidden aria-live="polite"></div>
     <div id="scanBox" class="retry-box think-box scan-box" hidden aria-live="polite"></div>
     <div id="changeBox" class="retry-box think-box scan-box" hidden aria-live="polite"></div>
+    <div id="sandboxBox" class="retry-box think-box scan-box sandbox-box" hidden aria-live="polite"></div>
     <div class="eval-chart-wrap" id="evalChartWrap" title="Probabilidad de ganar a lo largo de la línea principal: arriba ventaja blanca, abajo negra. Clic para saltar a esa jugada.">
       <svg id="evalChartSvg" viewBox="0 0 600 64" preserveAspectRatio="none"></svg>
       <div id="chartMsg" class="chart-msg" hidden></div>
@@ -1192,6 +1198,7 @@ body.board-full #exportControls { order: 10; }
     <div id="flowGuide" class="flow-guide" role="status" aria-live="polite" hidden></div>
     <div id="moves" class="moves-box" aria-label="Jugadas y variantes"></div>
     <div class="controls" id="varControls">
+      <button id="sandboxBtn" class="sm-btn info-btn" title="Probar continuaciones sin tocar la partida: lo que juegues se borra al terminar (o lo conservas como variante)">🧪 Probar</button>
       <button id="promoteVarBtn" class="sm-btn" title="Subir esta variante un puesto">⬆ Promover variante</button>
       <button id="mainVarBtn" class="sm-btn" title="Convertir esta línea en la principal">★ Hacer principal</button>
       <button id="clearShapesBtn" class="sm-btn" title="Borrar flechas y círculos de esta posición">🧽 Borrar flechas</button>
@@ -2147,6 +2154,7 @@ body.board-full #exportControls { order: 10; }
         </select></div>
       <div><label>&nbsp;</label><label class="switch"><input type="checkbox" id="cpuBlind"> 🙈 A ciegas (piezas ocultas)</label></div>
       <div><label>&nbsp;</label><label class="switch" title="Antes de que responda la CPU, el motor revisa tu jugada; si es un error, puedes repetirla (cuenta como ayuda) o seguir. No funciona con reloj"><input type="checkbox" id="cpuCoachChk"> 🎓 Modo profesor: avísame de mis errores</label></div>
+      <div><label>&nbsp;</label><label class="switch" title="Si la jugada de la CPU da jaque, ataca algo tuyo, amenaza mate o deja una pieza tuya sin defensa, se abre «¿Qué ha cambiado?» para explicártelo (cuenta como ayuda)"><input type="checkbox" id="cpuGuidedChk"> 🔁 Modo guiado: explícame las amenazas de la CPU</label></div>
       <div id="cpuFlipWrap" hidden><label>&nbsp;</label><label class="switch"><input type="checkbox" id="cpuAutoFlip"> ⇅ Girar el tablero en cada jugada</label></div>
     </div>
     <div class="note-box small" id="cpuAdaptiveInfo" hidden></div>

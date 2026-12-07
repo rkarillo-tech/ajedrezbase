@@ -353,6 +353,7 @@ $("thinkBtn").onclick = () => thinkWithMe();
 $("talkBtn").onclick = () => talkToPieces();
 $("scanBtn").onclick = () => readBoard();
 $("changeBtn").onclick = () => whatChanged();
+$("sandboxBtn").onclick = () => (Sandbox.active ? sandboxStop(false) : sandboxStart("study"));
 $("cloudStockfishBtn").onclick = async () => {
   const node = cur();
   $("engineSourceBadge").textContent = "☁ Consultando la nube…";

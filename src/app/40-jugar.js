@@ -456,6 +456,20 @@ function cpuAfterMove(child, who) {
   cpuPanel();
   if (ui.cpu.two) { if (ui.cpu.autoFlip) { ui.flipped = child.state.t === -1; render(); } return; }
   if (who === "user") { if (coachOn()) coachCheck(child); else setTimeout(maybeCpuMove, 60); }
+  else if (who === "cpu") cpuGuided(child);
+}
+/* 1.73.0: 🔁 Modo guiado. Tras la jugada de la CPU, si crea algo que exige respuesta (jaque, una pieza tuya atacada sin
+   defensa o por otra de menos valor, amenaza de mate o una pieza tuya que se queda sin defensor), se abre «¿Qué ha
+   cambiado?» con la explicación. Cuenta como ayuda una vez por partida, la primera vez que se abre */
+const GUIDED_KINDS = ["check", "threat", "mate", "orphan"];
+function cpuGuided(child) {
+  if (!settings.cpuGuided || !cpuHelpMode() || ui.cpu.two || ui.cpu.over || cur() !== child || !child.parent) return false;
+  const data = moveChanges(child);
+  if (!data.some(x => GUIDED_KINDS.includes(x.kind))) return false;
+  if (!ui.cpu.helpKeys.has("guided")) { ui.cpu.helpKeys.add("guided"); noteCpuHelp(); }
+  Object.assign(Change, { node: child, data, auto: true });
+  renderChange();
+  return true;
 }
 /* ---------- 20c. 🎓 Modo profesor: antes de que responda la CPU, el motor revisa tu jugada ----------
    Si es un error (?) o un error grave (??), la partida se para y puedes repetirla (con o sin ver la buena, y entonces
@@ -521,6 +535,7 @@ function openCpuDialog(blind) {
   $("cpuFrom").value = editor.active ? "here" : settings.cpuFrom;
   $("cpuBlind").checked = blind != null ? blind : ui.blind;
   $("cpuCoachChk").checked = !!settings.cpuCoach;
+  $("cpuGuidedChk").checked = !!settings.cpuGuided;
   $("cpuOpponent").value = settings.cpuOpponent === "two" ? "two" : "cpu";
   $("cpuOdds").value = settings.cpuOdds || "";
   if ($("cpuOdds").selectedIndex < 0) $("cpuOdds").value = "";
@@ -533,6 +548,7 @@ function startCpuGame(opts = {}) {
   routeEvent("cpu-start");
   Object.assign(settings, { cpuLevel: parseCpuLevel($("cpuLevel").value), cpuStyle: $("cpuStyle").value, cpuClock: $("cpuClock").value, cpuColor: $("cpuColor").value, cpuFrom: $("cpuFrom").value, cpuOpponent: $("cpuOpponent").value, cpuOdds: $("cpuOdds").value, cpuAutoFlip: $("cpuAutoFlip").checked });
   settings.cpuCoach = $("cpuCoachChk").checked;
+  settings.cpuGuided = $("cpuGuidedChk").checked;
   const two = settings.cpuOpponent === "two";
   if (!two && humanElo(settings.cpuLevel)) settings.humanEngine = $("cpuHumanEngine").value === "rules" ? "rules" : "maia";
   saveSettings();
@@ -697,7 +713,7 @@ function cpuPanel(head, text) {
       <div class="controls"><button class="sm-btn primary" data-c="coach" title="El motor analiza la partida y te enseña tus errores más caros, para practicarlos">📋 Informe del entrenador</button><button class="sm-btn" data-c="save">💾 Guardar</button><button class="sm-btn info-btn" data-c="rematch">🔁 Revancha</button><button class="sm-btn" data-c="close">Cerrar</button></div>`;
   } else {
     box.innerHTML = `<div class="retry-head">🤖 Partida contra la CPU</div><div class="small">${esc(desc)}${ui.cpu.helped ? ` · 💡 ayuda pedida ${ui.cpu.helped} ${ui.cpu.helped === 1 ? "vez" : "veces"}${ui.cpu.adaptive ? " (no cuenta para el nivel adaptativo)" : ""}` : ""}</div>
-      ${coachBanner()}<div class="controls"><button class="sm-btn primary" data-c="think" title="Cuando te toca: el motor explica la mejor jugada, las alternativas, qué amenaza el rival y por qué (tecla T)">🧠 Piensa conmigo</button><button class="sm-btn${settings.moveColors ? " on" : ""}" data-c="colors" aria-pressed="${!!settings.moveColors}" title="Al elegir una pieza, sus jugadas se colorean según lo buenas que son (cuenta como ayuda; tecla C)">🎨 Colores</button><button class="sm-btn${settings.radar ? " on" : ""}" data-c="radar" aria-pressed="${!!settings.radar}" title="Marca tus piezas en peligro y las del rival que se pueden ganar (cuenta como ayuda; tecla R)">🛡 Radar</button><button class="sm-btn${settings.cpuCoach && !ui.cpu.tc ? " on" : ""}" data-c="tutor" aria-pressed="${!!settings.cpuCoach}" title="Modo profesor: antes de que responda la CPU, el motor revisa tu jugada y, si es un error, te deja repetirla${ui.cpu.tc ? " (no funciona con reloj)" : ""}"${ui.cpu.tc ? " disabled" : ""}>🎓 Profesor</button><button class="sm-btn" data-c="change" title="Qué ha cambiado con la última jugada (la del rival o la tuya): qué hace, qué ataca, qué deja sin defensa y qué defiende (cuenta como ayuda; tecla Q)">🔁 ¿Qué ha cambiado?</button><button class="sm-btn" data-c="scan" title="Cuando te toca: lee el tablero antes de calcular (tecla L)">🔎 Lee el tablero</button><button class="sm-btn info-btn" data-c="talk" title="Cuando te toca: qué pieza está más a disgusto y adónde querría ir (tecla H)">🗣 Habla con tus piezas</button></div>
+      ${coachBanner()}<div class="controls"><button class="sm-btn primary" data-c="think" title="Cuando te toca: el motor explica la mejor jugada, las alternativas, qué amenaza el rival y por qué (tecla T)">🧠 Piensa conmigo</button><button class="sm-btn${settings.moveColors ? " on" : ""}" data-c="colors" aria-pressed="${!!settings.moveColors}" title="Al elegir una pieza, sus jugadas se colorean según lo buenas que son (cuenta como ayuda; tecla C)">🎨 Colores</button><button class="sm-btn${settings.radar ? " on" : ""}" data-c="radar" aria-pressed="${!!settings.radar}" title="Marca tus piezas en peligro y las del rival que se pueden ganar (cuenta como ayuda; tecla R)">🛡 Radar</button><button class="sm-btn${settings.cpuCoach && !ui.cpu.tc ? " on" : ""}" data-c="tutor" aria-pressed="${!!settings.cpuCoach}" title="Modo profesor: antes de que responda la CPU, el motor revisa tu jugada y, si es un error, te deja repetirla${ui.cpu.tc ? " (no funciona con reloj)" : ""}"${ui.cpu.tc ? " disabled" : ""}>🎓 Profesor</button><button class="sm-btn${settings.cpuGuided ? " on" : ""}" data-c="guided" aria-pressed="${!!settings.cpuGuided}" title="Modo guiado: si la jugada de la CPU crea una amenaza, se abre «¿Qué ha cambiado?» para explicártela (cuenta como ayuda)">🧭 Guiado</button><button class="sm-btn" data-c="change" title="Qué ha cambiado con la última jugada (la del rival o la tuya): qué hace, qué ataca, qué deja sin defensa y qué defiende (cuenta como ayuda; tecla Q)">🔁 ¿Qué ha cambiado?</button><button class="sm-btn" data-c="scan" title="Cuando te toca: lee el tablero antes de calcular (tecla L)">🔎 Lee el tablero</button><button class="sm-btn info-btn" data-c="talk" title="Cuando te toca: qué pieza está más a disgusto y adónde querría ir (tecla H)">🗣 Habla con tus piezas</button></div>
       <div class="controls">${ui.cpu.tc ? "" : `<button class="sm-btn" data-c="undo" title="Deshace tu última jugada y la respuesta de la CPU">↶ Deshacer</button>`}<button class="sm-btn" data-c="draw">½ Ofrecer tablas</button><button class="sm-btn danger" data-c="resign">🏳 Rendirse</button><button class="sm-btn" data-c="stop" title="Deja la partida sin resultado y vuelve al análisis">⏹ Terminar</button></div>`;
   }
   box.querySelectorAll("[data-c]").forEach(b => b.onclick = () => cpuAction(b.dataset.c));
@@ -711,6 +727,7 @@ function cpuAction(a) {
   else if (a === "talk") talkToPieces();
   else if (a === "scan") readBoard();
   else if (a === "change") whatChanged();
+  else if (a === "guided") { settings.cpuGuided = !settings.cpuGuided; saveSettings(); cpuPanel(); toast(settings.cpuGuided ? "🧭 Modo guiado: te explicaré las amenazas de la CPU." : "🧭 Modo guiado desactivado."); if (settings.cpuGuided && cur().parent && cur().parent.state.t === ui.cpu.side) cpuGuided(cur()); }
   else if (a === "undo") cpuUndo();
   else if (a === "draw") cpuOfferDraw();
   else if (a === "resign") {
