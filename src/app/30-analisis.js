@@ -54,7 +54,14 @@ function strategicNotes(node) {
   // Casilla fuerte para el caballo (o el alfil)
   if ((pc === "n" || pc === "b") && Chess.isOutpost(after, m.to, me)) notes.push({ txt: `Instala ${PIECE_ART[pc]} en ${nm(m.to)}, una casilla fuerte apoyada por un peón y que ningún peón rival puede atacar.`, w: 3 });
   // Torre en séptima
-  if ((pc === "r" || pc === "q") && (me === 1 ? m.to >> 4 === 1 : m.to >> 4 === 6) && (me === 1 ? m.from >> 4 !== 1 : m.from >> 4 !== 6)) notes.push({ txt: `${pc === "r" ? "La torre" : "La dama"} llega a la séptima fila, donde ataca los peones y encierra al rey.`, w: 2 });
+  // 1.71.1: sólo se dice que ataca peones o encierra al rey si de verdad los hay en esa posición
+  if ((pc === "r" || pc === "q") && (me === 1 ? m.to >> 4 === 1 : m.to >> 4 === 6) && (me === 1 ? m.from >> 4 !== 1 : m.from >> 4 !== 6)) {
+    const row = m.to >> 4, pawn = them === 1 ? "P" : "p", kRow = Chess.kingSq(after.b, them) >> 4 === (me === 1 ? 0 : 7);
+    const hit = [];
+    for (let f = 0; f < 8; f++) { const i = row * 16 + f; if (after.b[i] === pawn && Chess.attackers(after.b, i, me).includes(m.to)) hit.push(i); }
+    const what = [hit.length === 1 ? `ataca el peón de ${nm(hit[0])}` : hit.length ? `ataca los peones de ${nm(hit[0])} y ${nm(hit[1])}` : "", kRow ? "encierra al rey en la última fila" : ""].filter(Boolean);
+    notes.push({ txt: `${pc === "r" ? "La torre" : "La dama"} llega a la séptima fila${what.length ? `, donde ${what.join(" y ")}` : ""}.`, w: what.length ? 2 : 1 });
+  }
   // Cambio de damas
   const queens = st => { let n = 0; for (let i = 0; i < 128; i++) { if (i & 0x88) { i += 7; continue; } if (st.b[i] === "Q" || st.b[i] === "q") n++; } return n; };
   if (m.captured.toLowerCase() === "q" && queens(after) === 0) notes.push({ txt: "Se cambian las damas: la partida se encamina hacia el final.", w: 2 });
@@ -73,6 +80,7 @@ function describeMotif(node) {
   const ply = Pgn.pathTo(node).length - 1;
   if (m.flag === "castle") out.push(m.to > m.from ? "Enroque corto: el rey se pone a salvo y la torre entra en juego." : "Enroque largo: el rey se refugia en el flanco de dama y la torre llega a la columna d.");
   else if (m.promotion) out.push(`Corona ${m.promotion === "q" ? "una dama" : "en " + PIECE_ES[m.promotion]}.`);
+  else if (m.flag === "ep") out.push(`Captura al paso: el peón llega a ${to} y retira el peón rival de ${Chess.sqName(m.to + 16 * s.t)}.`);   // 1.71.1: el capturado no está en la casilla de llegada
   else if (m.captured !== ".") out.push(`${cap(PIECE_ART[pc])} captura ${PIECE_ART[m.captured.toLowerCase()]} de ${to}.`);
   else if (pc === "p" && ply <= 24 && ["d4", "e4", "d5", "e5", "c4", "c5", "f4", "f5"].includes(to)) out.push(`Peón a ${to}: gana espacio y pelea por el centro.`);
   else if ((pc === "n" || pc === "b") && (m.from >> 4) === (s.t === 1 ? 7 : 0)) out.push(`Desarrolla ${PIECE_ART[pc]} a ${to}.`);
@@ -650,6 +658,20 @@ function attackedTargets(st, sq, mover) {
   }
   return out.sort((a, b) => Chess.VAL[st.b[b].toLowerCase()] - Chess.VAL[st.b[a].toLowerCase()]);
 }
+/* 1.71.1: piezas propias atacadas por el rival que la pieza movida pasa a defender (no las defendía desde su casilla de salida) */
+function defendedTargets(c) {
+  const m = c.move, mover = c.parent.state.t, st = c.state, before = c.parent.state, out = [];
+  if (m.flag === "castle") return out;
+  for (let i = 0; i < 128; i++) {
+    if (i & 0x88) { i += 7; continue; }
+    const x = st.b[i];
+    if (i === m.to || x === "." || Chess.color(x) !== mover || x.toLowerCase() === "k") continue;
+    if (!Chess.attackers(st.b, i, -mover).length || !Chess.attackers(st.b, i, mover).includes(m.to)) continue;
+    if (before.b[i] === x && Chess.attackers(before.b, i, mover).includes(m.from)) continue;
+    out.push(i);
+  }
+  return out.sort((a, b) => Chess.VAL[st.b[b].toLowerCase()] - Chess.VAL[st.b[a].toLowerCase()]);
+}
 /* Qué hace una jugada, en palabras (para la línea del razonamiento) */
 function thinkStepText(c, nextUci) {
   const m = c.move, mover = c.parent.state.t, pc = m.piece.toLowerCase();
@@ -668,6 +690,10 @@ function thinkStepText(c, nextUci) {
       const names = tg.slice(0, 2).map(i => `${PIECE_ART[c.state.b[i].toLowerCase()]} de ${Chess.sqName(i)}`);
       parts.push(tg.length > 1 ? `Ataca a la vez ${names.join(" y ")}.` : `Ataca ${names[0]}.`);
     }
+  }
+  if (!recaptured || m.captured === ".") {
+    const df = defendedTargets(c);
+    if (df.length) parts.push(`Defiende ${df.slice(0, 2).map(i => `${PIECE_ART[c.state.b[i].toLowerCase()]} de ${Chess.sqName(i)}`).join(" y ")}, que ${df.length > 1 ? "estaban atacados" : "estaba atacado"}.`);
   }
   if (!parts.length) parts.push(pc === "p" ? `Avanza el peón a ${Chess.sqName(m.to)}.` : `Mejora ${PIECE_ART[pc]}, que pasa de ${Chess.sqName(m.from)} a ${Chess.sqName(m.to)}.`);
   return parts.join(" ");

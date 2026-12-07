@@ -212,7 +212,7 @@ async function coachShow() {
     }
   }
   if (!ex) { Coach.i++; coachShow(); return; }
-  Object.assign(Coach, { ex, state: "preparing", busy: true, arrows: [], hintSq: -1, hint: 0, attempts: 0, msg: "", tries: [], hintText: "", ideaText: "", chat: [], chatBusy: false });
+  Object.assign(Coach, { ex, state: "preparing", busy: true, arrows: [], hintSq: -1, hint: 0, attempts: 0, msg: "", tries: [], hintText: "", ideaText: "", chat: [], chatBusy: false, played: null });
   ui.flipped = ex.node.state.t === -1;
   setGame(ex.g, { noConfirm: true, name: `🧑‍🏫 Entrenador · ${Coach.i + 1} de ${Coach.queue.length}`, current: ex.node });
   if (ex.kind === "drill") Coach.arrows = [{ color: "threat", from: Chess.moveFromUci(ex.node.state, ex.wrong).from, to: Chess.moveFromUci(ex.node.state, ex.wrong).to }];
@@ -243,7 +243,8 @@ async function coachMove(move) {
   const ex = Coach.ex;
   if (!ex || Coach.busy || Coach.state !== "ask") return;
   const s = ex.node.state, u = Chess.uci(move), san = coachSan(s, u);
-  if (ex.kind === "drill" && u === ex.wrong) { Coach.attempts++; Coach.tries.push(san); Coach.msg = `❌ <b>${esc(san)}</b> es justo lo que se jugó en la partida, el error. Busca otra.`; Sound.play("error"); coachPanel(); return; }
+  // 1.71.1: repetir el error de la partida también se comprueba, para enseñar la respuesta del rival y dar la pista
+  const isWrong = ex.kind === "drill" && u === ex.wrong;
   let loss = 0, ev = ex.bestEv, reply = null;
   if (u !== ex.best) {
     Coach.busy = true; Coach.state = "checking"; coachPanel();
@@ -257,10 +258,11 @@ async function coachMove(move) {
     }
     Coach.busy = false;
     if (Coach.ex !== ex) return;
+    if (!ev && isWrong) { Coach.state = "ask"; Coach.attempts++; Coach.tries.push(san); Coach.msg = `❌ <b>${esc(san)}</b> es justo lo que se jugó en la partida, el error. Busca otra.`; Sound.play("error"); coachPanel(); return; }
     if (!ev) { Coach.state = "ask"; Coach.msg = "No he podido comprobar la jugada: inténtalo otra vez."; coachPanel(); return; }
     loss = Math.max(0, winFor(ex.bestEv, s.t) - winFor(ev, s.t));
   }
-  if (loss <= 5) { coachSolved(move, san, loss); return; }
+  if (loss <= 5 && !isWrong) { coachSolved(move, san, loss, ev, reply); return; }
   // Fallo: la jugada no se hace; se marca en rojo y llega la siguiente pista
   Coach.attempts++;
   Coach.tries.push(san);
@@ -269,7 +271,9 @@ async function coachMove(move) {
   Sound.play("error");
   const refut = reply ? lineText(Chess.apply(s, move), reply, 4) : "";
   const whyBad = reply ? motifBad(s, move, reply, ev) : "";
-  Coach.msg = `❌ Con <b>${esc(san)}</b> la valoración sería ${esc(fmtEval(ev))}${refut ? ` (por ejemplo, ${esc(refut)})` : ""}.${whyBad ? ` ${esc(whyBad)}` : ""}`;
+  Coach.msg = isWrong
+    ? `❌ <b>${esc(san)}</b> es lo que se jugó en la partida, el error.${refut ? ` Mira lo que respondería el rival: ${esc(refut)}.` : ""}${whyBad ? ` ${esc(whyBad)}` : ""}`
+    : `❌ Con <b>${esc(san)}</b> la valoración sería ${esc(fmtEval(ev))}${refut ? ` (por ejemplo, ${esc(refut)})` : ""}.${whyBad ? ` ${esc(whyBad)}` : ""}`;
   renderShapes();
   coachPanel();
   await coachHint({ wrong: san, refut, auto: true });
@@ -291,22 +295,33 @@ async function coachHint(o = {}) {
 }
 /* Ejercicio resuelto. Las explicaciones usan siempre la posición DEL EJERCICIO (antes de la jugada del alumno), no la
    del tablero, que tras acertar ya tiene la jugada hecha */
-async function coachSolved(move, san, loss) {
-  const ex = Coach.ex, s = ex.node.state;
+async function coachSolved(move, san, loss, ev = null, reply = null) {
+  const ex = Coach.ex, s = ex.node.state, u = Chess.uci(move), exact = u === ex.best;
   const perfect = Coach.attempts === 0 && Coach.hint === 0;
   Coach.state = "solved";
   Coach.hintSq = -1;
   const child = Pgn.addMove(ex.node, move);
   game.current = child;
-  Coach.arrows = Chess.uci(move) !== ex.best ? [{ color: "blue", from: Chess.moveFromUci(s, ex.best).from, to: Chess.moveFromUci(s, ex.best).to }] : [];
+  // 1.71.1: la jugada que de verdad se hizo, para que la explicación y «¿Cómo sigue?» hablen de ella y no de la del motor
+  Coach.played = { uci: u, san, ev: exact ? ex.bestEv : ev, line: exact ? ex.line : [u].concat(reply || []), node: child };
+  Coach.arrows = !exact ? [{ color: "blue", from: Chess.moveFromUci(s, ex.best).from, to: Chess.moveFromUci(s, ex.best).to }] : [];
   Sound.play("ok");
   coachRecord(perfect);
   Coach.streak = perfect ? Coach.streak + 1 : 0;
   if (ex.kind === "puzzle") Coach.target += perfect ? (Coach.streak >= 2 ? 150 : 75) : Coach.hint >= 2 ? -150 : -50;
   render();
   const bestSan = coachSan(s, ex.best), line = lineText(s, ex.line, 8);
-  Coach.msg = loss === 0 ? `✔ <b>¡Exacto!</b> ${esc(san)} era la mejor jugada.${perfect ? " A la primera y sin pistas. 👏" : ""}` : `✔ <b>¡Bien!</b> ${esc(san)} también vale. La del motor era ${esc(bestSan)} (flecha azul).`;
-  Coach.explain = coachWhyGood(ex) + `Línea: ${esc(line)} (${esc(fmtEval(ex.bestEv))}).`;
+  const bonus = perfect ? " A la primera y sin pistas. 👏" : "";
+  if (exact) {
+    Coach.msg = `✔ <b>¡Exacto!</b> ${esc(san)} era la mejor jugada.${bonus}`;
+    Coach.explain = coachWhyGood(ex) + `Línea: ${esc(line)} (${esc(fmtEval(ex.bestEv))}).`;
+  } else {
+    // Otra jugada que vale: «la mejor» sería afirmar más de lo que dice la comparación
+    Coach.msg = loss < 1 ? `✔ <b>¡Muy bien!</b> ${esc(san)} vale tanto como la del motor, ${esc(bestSan)} (flecha azul).${bonus}` : `✔ <b>¡Bien!</b> ${esc(san)} también vale. La del motor era ${esc(bestSan)} (flecha azul).${bonus}`;
+    const P = Coach.played, mine = thinkStepText(child, P.line[1]);
+    Coach.explain = `<b>Tu jugada, ${esc(san)}</b> — ${esc(mine)}${P.line.length > 1 ? ` Tu línea: ${esc(lineText(s, P.line, 8))}${P.ev ? ` (${esc(fmtEval(P.ev))})` : ""}.` : ""}`
+      + `<div class="small">La del motor: ${coachWhyGood(ex) || `<b>${esc(bestSan)}</b>. `}Línea: ${esc(line)} (${esc(fmtEval(ex.bestEv))}).</div>`;
+  }
   coachPanel();
   coachExplain();
 }
@@ -315,6 +330,7 @@ function coachShowSolution() {
   if (!ex || Coach.state === "solved" || Coach.state === "shown") return;
   Coach.state = "shown";
   Coach.hintSq = -1;
+  Coach.played = null;
   const m = Chess.moveFromUci(s, ex.best);
   Coach.arrows = [{ color: "green", from: m.from, to: m.to }];
   coachRecord(false);
@@ -386,6 +402,52 @@ async function coachFollow(q) {
   } catch (e) { if (tok === Coach.token) Coach.chat.push({ q, a: `<span class="msg-err">No he podido responder: ${esc(e.message || String(e))}.</span>`, plain: "" }); }
   finally { if (tok === Coach.token) { Coach.chatBusy = false; coachPanel(); const a = $("coachAsk"); if (a) a.focus(); } }
 }
+/* 1.71.1: «¿Qué otras jugadas valían?» y «¿Cómo sigue?» responden con lo ya calculado (las líneas del motor de la
+   posición del ejercicio y la respuesta a tu jugada), sin pedir que escribas una jugada */
+const coachVerdict = loss => (loss < 3 ? "buena (casi tan buena como la mejor)" : loss < 8 ? "jugable" : loss < 15 ? "dudosa" : "un error");
+function coachStepNode(state, ucis) {
+  const g = Pgn.newGame(Chess.toFen(state));
+  let n = g.root;
+  for (const u of ucis) { const m = Chess.moveFromUci(n.state, u); if (!m) return null; n = Pgn.addMove(n, m); }
+  return n;
+}
+function coachAlternatives() {
+  const ex = Coach.ex, s = ex.node.state, P = Coach.played, rows = [], seen = new Set();
+  // Tu jugada, con la valoración con la que se aceptó (la misma que dice el mensaje)
+  for (const l of ex.lines || []) { const u = l.pv[0]; if (seen.has(u)) continue; seen.add(u); rows.push(P && P.uci === u && P.ev && u !== ex.best ? { u, ev: P.ev, pv: P.line } : { u, ev: lineEv(l), pv: l.pv }); }
+  if (P && P.ev && !seen.has(P.uci)) rows.push({ u: P.uci, ev: P.ev, pv: P.line });
+  const out = rows.map(r => {
+    const loss = Math.max(0, winFor(ex.bestEv, s.t) - winFor(r.ev, s.t));
+    const c = coachStepNode(s, [r.u]), what = c ? thinkStepText(c, r.pv[1]) : "";
+    const who = r.u === ex.best ? "la del motor" : coachVerdict(loss);
+    return `<b>${esc(lineText(s, [r.u], 1))}</b>${P && P.uci === r.u ? " (la tuya)" : ""}: ${esc(who)}, ${esc(fmtEval(r.ev))}${r.u !== ex.best && Math.round(loss) >= 1 ? `, pierde ${Math.round(loss)} punto${Math.round(loss) === 1 ? "" : "s"} de probabilidad de ganar` : ""}. ${esc(what)}${r.pv.length > 1 ? ` <span class="small">Línea: ${esc(lineText(s, r.pv, 6))}.</span>` : ""}`;
+  });
+  if (rows.length < 2) out.push("El motor sólo me ha dado una línea en esta posición. Para comparar otra, escríbela abajo: «¿y si juego …?».");
+  return out.join("<br>");
+}
+function coachContinue() {
+  const ex = Coach.ex, s = ex.node.state, P = Coach.played, line = P ? P.line : ex.line || [ex.best];
+  const first = lineText(s, line, 1);
+  if (!line || line.length < 2) return `No tengo calculada la respuesta a ${esc(first)}. Escribe una jugada abajo para que el motor la valore.`;
+  let n = coachStepNode(s, [line[0]]);
+  const steps = [];
+  for (let k = 1; n && k < Math.min(line.length, 5); k++) {
+    const m = Chess.moveFromUci(n.state, line[k]);
+    if (!m) break;
+    const before = n.state, c = Pgn.addMove(n, m);
+    steps.push(`<li>${before.t === s.t ? "Tú" : "Rival"}: <b>${esc(numPrefix(before) + formatSan(c.san, settings.lang, before.t))}</b> — ${esc(thinkStepText(c, line[k + 1]))}</li>`);
+    n = c;
+  }
+  return `Después de <b>${esc(first)}</b>${P ? "" : " (la del motor)"}, lo esperable es:<ol>${steps.join("")}</ol>`;
+}
+function coachFollowLocal(kind) {
+  const ex = Coach.ex;
+  if (!ex || !["solved", "shown"].includes(Coach.state)) return;
+  const q = kind === "alts" ? "¿Qué otras jugadas valían?" : "¿Cómo sigue?";
+  const a = kind === "alts" ? coachAlternatives() : coachContinue();
+  Coach.chat.push({ q, a, plain: a.replace(/<[^>]+>/g, " ") });
+  coachPanel();
+}
 function coachNext() { Coach.i++; Coach.why = ""; if ($("coachWhy")) $("coachWhy").value = ""; coachShow(); }
 
 async function coachSummary() {
@@ -440,13 +502,13 @@ function coachPanel(wait) {
     if (Coach.state === "solved" || Coach.state === "shown") {
       for (const c of Coach.chat || []) html += `<div class="coach-q small">❓ ${esc(c.q)}</div><div class="coach-msg coach-answer">${c.a}</div>`;
       if (Coach.chatBusy) html += `<div class="small">⏳ El motor estudia la jugada…</div>`;
-      const chips = [["¿Qué otras jugadas valían?", "¿Qué otras jugadas valían en esta posición y por qué?"], ["¿Cómo sigue?", "¿Cómo sigue la partida después de la mejor jugada? ¿Cuál es el plan?"]]
-        .concat((Coach.tries || []).slice(-2).map(t => [`¿Por qué no ${t}?`, `¿Por qué no era buena ${t}?`]));
-      html += `<div class="coach-follow"><div class="coach-chips">${chips.map(([l, q]) => `<button class="sm-btn" data-co-q="${esc(q)}">${esc(l)}</button>`).join("")}</div>
+      const chips = (Coach.tries || []).slice(-2).map(t => [`¿Por qué no ${t}?`, `¿Por qué no era buena ${t}?`]);
+      html += `<div class="coach-follow"><div class="coach-chips"><button class="sm-btn" data-co="alts">¿Qué otras jugadas valían?</button><button class="sm-btn" data-co="cont">¿Cómo sigue?</button>${chips.map(([l, q]) => `<button class="sm-btn" data-co-q="${esc(q)}">${esc(l)}</button>`).join("")}</div>
         <div class="coach-why-row"><input id="coachAsk" class="coach-why" placeholder="Pregunta al entrenador sobre esta posición: «¿y si juego Ae3?», «¿por qué no Dxd5?»…" aria-label="Pregunta al entrenador sobre esta posición" autocomplete="off"><button class="sm-btn" data-co="ask"${Coach.chatBusy ? " disabled" : ""}>Preguntar</button></div></div>`;
     }
     html += `<div class="controls">`;
-    if (Coach.state === "ask") html += `<button class="sm-btn" data-co="hint">💡 Pista${Coach.hint ? ` (${Coach.hint + 1}/3)` : ""}</button><button class="sm-btn" data-co="show">👁 Solución</button><button class="sm-btn" data-co="skip">⏭ Saltar</button>`;
+    // 1.71.1: tras la tercera pista ya no hay «Pista (4/3)»: lo siguiente es la solución
+    if (Coach.state === "ask") html += `${Coach.hint < 3 ? `<button class="sm-btn" data-co="hint">💡 Pista${Coach.hint ? ` (${Coach.hint + 1}/3)` : ""}</button>` : ""}<button class="sm-btn${Coach.hint >= 3 ? " primary" : ""}" data-co="show">👁 ${Coach.hint >= 3 ? "Ver la solución" : "Solución"}</button><button class="sm-btn" data-co="skip">⏭ Saltar</button>`;
     if (Coach.state === "solved" || Coach.state === "shown") html += `<button class="sm-btn primary" data-co="next">${Coach.i + 1 < n ? "Siguiente ▶" : "Ver el resumen ▶"}</button>`;
     html += `<button class="sm-btn danger" data-co="end">⏹ Terminar</button></div>`;
   }
@@ -462,6 +524,7 @@ function coachPanel(wait) {
 function coachLessonAction(a) {
   if (a === "ask") coachFollow($("coachAsk") && $("coachAsk").value);
   else if (a === "idea") coachIdea();
+  else if (a === "alts" || a === "cont") coachFollowLocal(a);
   else if (a === "hint") coachHint();
   else if (a === "show") coachShowSolution();
   else if (a === "skip") { if (Coach.state === "ask") { coachRecord(false); Coach.streak = 0; } coachNext(); }

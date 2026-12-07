@@ -463,7 +463,10 @@ function cpuAfterMove(child, who) {
 const coachOn = () => !!settings.cpuCoach && ui.cpu.on && !ui.cpu.two && !ui.cpu.tc && !ui.cpu.over;
 async function coachCheck(child) {
   const parent = child.parent, mover = parent.state.t;
-  if (ECO.byKey.has(child.key) || !Engine.ready) { setTimeout(maybeCpuMove, 60); return; }
+  // 1.71.1: que la posición tenga nombre en el catálogo no la hace buena (Gambito Letón): se revisa igual, pero en las
+  // aperturas con nombre sólo se para la partida ante un error grave, para no discutir teoría con una búsqueda corta
+  const book = ECO.byKey.get(child.key);
+  if (!Engine.ready) { setTimeout(maybeCpuMove, 60); return; }
   ui.cpu.checking = true; ui.cpu.thinking = true;
   renderStatus(); renderBoard();
   const strong = Engine.kind === "stockfish";
@@ -475,8 +478,8 @@ async function coachCheck(child) {
   if (!b || !a) { maybeCpuMove(); return; }
   const w = l => (mover === 1 ? winPct(l) : 100 - winPct(l));
   const loss = Math.max(0, w(b) - w(a)), best = b.pv[0];
-  if (loss < 10 || best === child.uci) { render(); maybeCpuMove(); return; }
-  ui.cpu.coach = { node: child, parent, loss, best, cls: loss >= 15 ? "??" : "?" };
+  if (loss < (book ? 15 : 10) || best === child.uci) { render(); maybeCpuMove(); return; }
+  ui.cpu.coach = { node: child, parent, loss, best, cls: loss >= 15 ? "??" : "?", book: book ? book.name : "" };
   Sound.play("error");
   render();
   cpuPanel();
@@ -485,7 +488,7 @@ function coachBanner() {
   const C = ui.cpu.coach;
   if (!C || C.node !== cur()) return "";
   const san = numPrefix(C.parent.state) + dispSan(C.node);
-  return `<div class="coach-banner"><b>🎓 ${esc(san)}${C.cls} es ${C.cls === "??" ? "un error grave" : "un error"}:</b> pierdes unos ${Math.round(C.loss)} puntos de probabilidad de ganar. ¿Quieres intentarlo otra vez?
+  return `<div class="coach-banner"><b>🎓 ${esc(san)}${C.cls} es ${C.cls === "??" ? "un error grave" : "un error"}:</b> pierdes unos ${Math.round(C.loss)} puntos de probabilidad de ganar.${C.book ? ` Que tenga nombre (${esc(C.book)}) no la hace buena.` : ""} ¿Quieres intentarlo otra vez?
     <div class="controls"><button class="sm-btn primary" data-c="tutorRetry" title="Deshaz tu jugada y busca otra (cuenta como ayuda)">↶ Intentarlo otra vez</button><button class="sm-btn info-btn" data-c="tutorShow" title="Deshaz tu jugada y mira la flecha de la mejor (cuenta como ayuda)">💡 Otra vez, viendo la buena</button><button class="sm-btn" data-c="tutorGo">Seguir así ▶</button></div></div>`;
 }
 function coachAction(a) {
