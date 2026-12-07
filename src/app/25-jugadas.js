@@ -382,9 +382,15 @@ const requestLive = debounce(() => {
 /* ---------- 17. Render general ---------- */
 function saveSessionNow() {
   if (!settings.autosave || trainer.active || (typeof Cards !== "undefined" && Cards.stash)) return;
-  LS.set("ajedrezStudioCurrent", {
+  const ok = LS.set("ajedrezStudioCurrent", {
     pgn: Pgn.exportPgn(game, { evals: true }), path: Pgn.pathTo(cur()).slice(1).map(n => n.uci), libId: ui.libId, dirty: ui.dirty, fav: ui.fav, tags: ui.tags, flipped: ui.flipped, name: $("gameName").value
   });
+  // 1.71.1: si el navegador no tiene sitio, el borrador no se ha guardado: se avisa una vez (hasta que vuelva a guardarse)
+  if (ok) ui.draftFailed = false;
+  else if (!ui.draftFailed) {
+    ui.draftFailed = true;
+    toast("⚠ No se ha podido guardar el borrador de la partida: el navegador no tiene espacio. Descárgala en .pgn para no perderla.", 10000, { label: "⬇ Descargar .pgn", run: () => $("downloadPgnBtn").click() });
+  }
 }
 const scheduleAutosave = debounce(saveSessionNow, 600);
 window.addEventListener("pagehide", saveSessionNow);

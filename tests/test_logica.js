@@ -693,6 +693,150 @@ seccion("💡 Última pista del entrenador según la jugada (1.71)", () => {
   for (const [n, txt, re] of casos) comprobar(re.test(txt) && !/un jaque, una captura o una amenaza/.test(txt), `${n}: «${txt}»`);
 });
 
-if (fallos.length) { console.log(`\n${fallos.length} prueba(s) fallida(s)`); process.exit(1); }
-console.log(`\nTodas las pruebas de lógica superadas (${((Date.now() - t0) / 1000).toFixed(1)} s).`);
-process.exit(0);
+/* ---------- Auditoría de la 1.71.0: el profesor y los comentarios (1.71.1) ---------- */
+// Una línea de jugadas sobre una partida real (Pgn.addMove), desde una FEN o la posición inicial
+E.ev(`globalThis.__linea = (fen, sans) => { const g = Pgn.newGame(fen || undefined); let n = g.root; for (const x of sans) n = Pgn.addMove(n, Chess.parseMove(n.state, x, "auto").move); return n; }`);
+const textoDe = (fen, sans) => E.ev(`describeMotif(__linea(${JSON.stringify(fen)}, ${JSON.stringify(sans)}))`);
+const pasoDe = (fen, sans) => E.ev(`thinkStepText(__linea(${JSON.stringify(fen)}, ${JSON.stringify(sans)}))`);
+
+seccion("🔍 Comentarios que describen lo que hay en el tablero (1.71.1)", () => {
+  let t = textoDe(null, ["e4", "a6", "e5", "d5", "exd6"]);
+  comprobar(/al paso/.test(t) && /llega a d6/.test(t) && /peón rival de d5/.test(t) && !/peón de d6/.test(t), `captura al paso de las blancas: «${t}»`);
+  t = textoDe(null, ["a3", "e5", "a4", "e4", "d4", "exd3"]);
+  comprobar(/llega a d3/.test(t) && /peón rival de d4/.test(t), `captura al paso de las negras: «${t}»`);
+  t = textoDe(null, ["e4", "d5", "exd5"]);
+  comprobar(/El peón captura el peón de d5/.test(t), `una captura normal no cambia: «${t}»`);
+  t = textoDe("7k/8/8/8/8/8/8/R3K3 w - - 0 1", ["Ra7"]);
+  comprobar(/séptima fila, donde encierra al rey/.test(t) && !/peones/.test(t), `torre en séptima sin peones (sólo reyes y torre): «${t}»`);
+  t = textoDe("6k1/1p3ppp/8/8/8/8/8/R5K1 w - - 0 1", ["Ra7"]);
+  comprobar(/ataca el peón de b7 y encierra al rey/.test(t), `con un peón en séptima: «${t}»`);
+  t = textoDe("r5k1/8/8/8/8/8/1P3PPP/6K1 b - - 0 1", ["Ra2"]);
+  comprobar(/ataca el peón de b2 y encierra al rey/.test(t), `lo mismo con negras: «${t}»`);
+  t = textoDe("8/8/4k3/8/8/8/8/R3K3 w - - 0 1", ["Ra7"]);
+  comprobar(/llega a la séptima fila\./.test(t) && !/encierra|ataca/.test(t), `sin peones y con el rey fuera de la última fila no promete nada: «${t}»`);
+  t = pasoDe(null, ["e4", "e5", "Nf3", "d6"]);
+  comprobar(/Defiende el peón de e5/.test(t), `2…d6 defiende el peón atacado de e5: «${t}»`);
+  t = pasoDe(null, ["e4", "Nf6", "d3"]);
+  comprobar(/Defiende el peón de e4/.test(t), `con blancas, 2.d3 defiende e4: «${t}»`);
+  t = pasoDe(null, ["e4", "e5", "Nf3", "Nc6", "Bb5"]);
+  comprobar(!/Defiende/.test(t), `no se inventa defensas: «${t}»`);
+});
+
+seccion("🔀 Nivel de problemas con los mismos ejercicios en dos dispositivos (1.71.1)", () => {
+  const M = (a, b) => E.ev(`SYNC_LS.ajedrezNivelProblemas.merge(${JSON.stringify(a)}, ${JSON.stringify(b)})`);
+  const a = { r: 1400, n: 5 }, b = { r: 1450, n: 5 };
+  comprobar(igual(M(a, b), M(b, a)) && M(a, b).r === 1450, "sin fecha: el mismo nivel lo combine quien lo combine");
+  const c = { r: 1400, n: 5, t: 9 }, d = { r: 1450, n: 5, t: 3 };
+  comprobar(igual(M(c, d), M(d, c)) && M(c, d).r === 1400, "con fecha: gana el último problema resuelto");
+  comprobar(M({ r: 1300, n: 6 }, b).r === 1300 && igual(M(b, b), b), "más problemas resueltos sigue mandando; combinarlo consigo mismo no cambia nada");
+  const R = { r: 1200, n: 0 };
+  A.puzzleRatingStep(R, 1200, true);
+  comprobar(typeof R.t === "number" && R.t > 0, "cada problema resuelto apunta cuándo, para desempatar");
+});
+
+seccion("💾 Borrador que no cabe en el navegador (1.71.1)", () => {
+  const ls = E.localStorage, real = ls.setItem;
+  E.ev("settings.autosave = true; ui.draftFailed = false");
+  ls.setItem = (k, v) => { if (k === "ajedrezStudioCurrent") throw new Error("QuotaExceededError"); real(k, v); };
+  E.ev("saveSessionNow()");
+  comprobar(E.ev("ui.draftFailed") === true && /No se ha podido guardar el borrador/.test(E.ev(`$("toast").textContent`)), "si no se guarda, se avisa con la opción de descargar el .pgn");
+  E.ev(`$("toast").textContent = ""; saveSessionNow()`);
+  comprobar(E.ev(`$("toast").textContent`) === "", "no se repite el aviso en cada guardado");
+  ls.setItem = real;
+  E.ev("saveSessionNow()");
+  comprobar(E.ev("ui.draftFailed") === false && ls.getItem("ajedrezStudioCurrent"), "cuando vuelve a caber, se guarda y el aviso queda listo para otra vez");
+});
+
+/* El entrenador con respuestas del motor fijadas: evalState devuelve lo que diga __motor(fen) */
+async function seccionAsync(nombre, fn) {
+  console.log(nombre);
+  try { await fn(); } catch (e) { comprobar(false, `${nombre}: error inesperado: ${e && e.stack || e}`); }
+}
+let motor = () => null;
+E.ctx.__motor = fen => motor(fen);
+E.ev(`evalState = async (st, ms, mpv) => __motor(Chess.toFen(st)); Engine.ready = true;`);
+const linea = (pv, cp) => ({ lines: [{ pv, cp, depth: 10 }] });
+async function ejercicio(o) {
+  E.ev(`settings.lang = "es"; Object.assign(Coach, { active: true, queue: [{}], i: 0, results: [], token: 1, focus: { key: Object.keys(COACH_FOCUS)[0] }, why: "" })`);
+  E.ctx.__ej = o;
+  E.ev(`(() => { const n = __linea(null, __ej.sans), x = __ej;
+    Object.assign(Coach, { ex: { kind: x.kind || "puzzle", g: Pgn.newGame(), node: n, best: x.best, wrong: x.wrong, bestEv: { cp: x.cp }, line: x.line, lines: x.lines, theme: "tactics", title: "prueba", pid: "p", d: { rec: { id: "r" }, key: "k" } },
+      state: "ask", busy: false, arrows: [], hintSq: -1, hint: 0, attempts: 0, msg: "", tries: [], hintText: "", ideaText: "", chat: [], chatBusy: false, played: null, explain: "" });
+    Coach.ex.g = { root: n }; })()`);
+}
+const jugar = san => E.ev(`coachMove(Chess.parseMove(Coach.ex.node.state, ${JSON.stringify(san)}, "auto").move)`);
+const C = k => E.ev(`Coach.${k}`);
+
+(async () => {
+  await seccionAsync("🧑‍🏫 El profesor explica la jugada que hiciste (1.71.1)", async () => {
+    const base = { sans: ["e4", "e5", "Nf3"], best: "b8c6", cp: 20, line: ["b8c6", "f1b5", "a7a6"], lines: [{ pv: ["b8c6", "f1b5", "a7a6"], cp: 20 }, { pv: ["d7d6", "d2d4", "e5d4"], cp: 35 }] };
+    await ejercicio(base);
+    motor = () => linea(["d2d4", "e5d4", "f3d4"], 20);
+    await jugar("d6");
+    comprobar(C("state") === "solved" && /vale tanto como la del motor/.test(C("msg")) && !/era la mejor/.test(C("msg")), `…d6 con la misma valoración: «${C("msg").replace(/<[^>]+>/g, "")}»`);
+    const ex = C("explain");
+    comprobar(/^<b>Tu jugada, d6<\/b>/.test(ex) && /Defiende el peón de e5/.test(ex) && /Tu línea: 2\.\.\.d6 3\.d4/.test(ex), "la explicación empieza por la jugada del tablero (…d6, que defiende e5) y su línea");
+    comprobar(/La del motor:.*Cc6/.test(ex), "la del motor queda aparte, como comparación");
+    E.ev(`coachLessonAction("cont")`);
+    let a = E.ev("Coach.chat[Coach.chat.length - 1].a");
+    comprobar(/Después de <b>2\.\.\.d6<\/b>/.test(a) && /Rival: <b>3\.d4<\/b>/.test(a) && !/escribe por ejemplo/.test(a), "«¿Cómo sigue?» responde con la continuación de …d6, sin pedir que escribas una jugada");
+    E.ev(`coachLessonAction("alts")`);
+    a = E.ev("Coach.chat[Coach.chat.length - 1].a");
+    comprobar(/Cc6<\/b>: la del motor/.test(a) && /d6<\/b> \(la tuya\)/.test(a) && !/escribe por ejemplo/.test(a), "«¿Qué otras jugadas valían?» compara las candidatas ya calculadas");
+
+    await ejercicio(base);
+    motor = () => linea(["d2d4"], 60);   // para las negras, unos 4 puntos peor que …Cc6
+    await jugar("d6");
+    comprobar(C("state") === "solved" && /también vale/.test(C("msg")) && /^<b>Tu jugada, d6<\/b>/.test(C("explain")), "una alternativa dentro del margen también se explica desde la jugada del tablero");
+
+    await ejercicio(base);
+    motor = () => null;
+    await jugar("Nc6");
+    comprobar(/¡Exacto!.*era la mejor jugada/.test(C("msg")) && /Línea: 2\.\.\.Cc6 3\.Ab5/.test(C("explain")) && !/Tu jugada/.test(C("explain")), "si coincide con el motor, la explicación es la de siempre");
+    E.ev(`coachLessonAction("cont")`);
+    comprobar(/Rival: <b>3\.Ab5<\/b>/.test(E.ev("Coach.chat[Coach.chat.length - 1].a")), "y «¿Cómo sigue?» sigue la línea del motor");
+
+    await ejercicio({ sans: ["e4", "e5"], best: "g1f3", cp: 30, line: ["g1f3", "b8c6"], lines: [{ pv: ["g1f3", "b8c6"], cp: 30 }] });
+    motor = () => linea(["g8f6", "d2d3"], 30);
+    await jugar("Nc3");
+    comprobar(/^<b>Tu jugada, Cc3<\/b>/.test(C("explain")) && /Tu línea: 2\.Cc3 Cf6/.test(C("explain")), "lo mismo con blancas");
+    E.ev(`coachLessonAction("alts")`);
+    comprobar(/Cc3<\/b> \(la tuya\)/.test(E.ev("Coach.chat[Coach.chat.length - 1].a")), "con una sola línea del motor, la tuya entra en la comparación");
+  });
+
+  await seccionAsync("🧑‍🏫 Repetir el error de tu partida y la última pista (1.71.1)", async () => {
+    await ejercicio({ kind: "drill", sans: ["e4", "e5", "Nf3"], best: "b8c6", wrong: "f7f6", cp: 20, line: ["b8c6"], lines: [{ pv: ["b8c6"], cp: 20 }] });
+    motor = () => linea(["f3e5", "f6e5", "d1h5"], 400);
+    await jugar("f6");
+    comprobar(C("state") === "ask" && /lo que se jugó en la partida/.test(C("msg")) && /Mira lo que respondería el rival: 3\.Cxe5/.test(C("msg")), `se enseña la respuesta del rival: «${C("msg").replace(/<[^>]+>/g, "")}»`);
+    comprobar(C("hint") === 1 && C("attempts") === 1, "cuenta como intento y llega la primera pista");
+    motor = () => linea(["d2d4"], 20);
+    await jugar("f6");
+    comprobar(C("state") === "ask", "aunque una búsqueda corta la diera por buena, el error de la partida no resuelve el ejercicio");
+    E.ev(`Coach.hint = 3; coachPanel()`);
+    const html = E.ev(`$("coachBox").innerHTML`);
+    comprobar(!/data-co="hint"/.test(html) && /Ver la solución/.test(html), "tras la tercera pista no hay «Pista (4/3)»: el botón es «Ver la solución»");
+    E.ev(`Coach.hint = 2; coachPanel()`);
+    comprobar(/Pista \(3\/3\)/.test(E.ev(`$("coachBox").innerHTML`)), "antes, la tercera pista sigue ahí (3/3)");
+  });
+
+  await seccionAsync("🎓 Modo profesor contra la CPU en una apertura con nombre (1.71.1)", async () => {
+    const child = E.ev(`(() => { const n = __linea(null, ["e4", "e5", "Nf3", "f5"]); game = { root: n.parent.parent.parent.parent, headers: {} }; game.current = n; Object.assign(ui.cpu, { on: true, over: false, two: false, tc: "", coach: null }); Engine.ready = true; maybeCpuMove = () => {}; return n; })()`);
+    comprobar(E.ev("ECO.byKey.has(game.current.key)"), "1.e4 e5 2.Cf3 f5 está en el catálogo (Gambito Letón)");
+    motor = fen => (/ b /.test(fen) ? linea(["b8c6"], 30) : linea(["f3e5"], 260));
+    await E.ev("coachCheck(game.current)");
+    const c = E.ev("ui.cpu.coach");
+    comprobar(c && c.cls === "??" && /Letón/.test(c.book), "se revisa igual y se avisa del error grave");
+    comprobar(/no la hace buena/.test(E.ev("coachBanner()")), "el aviso dice que tener nombre no la hace buena");
+    E.ev("ui.cpu.coach = null");
+    motor = fen => (/ b /.test(fen) ? linea(["b8c6"], 30) : linea(["f3e5"], 110));
+    await E.ev("coachCheck(game.current)");
+    comprobar(!E.ev("ui.cpu.coach"), "en una apertura con nombre, una imprecisión pequeña no para la partida");
+    E.ev("ui.cpu.on = false");
+    void child;
+  });
+
+  if (fallos.length) { console.log(`\n${fallos.length} prueba(s) fallida(s)`); process.exit(1); }
+  console.log(`\nTodas las pruebas de lógica superadas (${((Date.now() - t0) / 1000).toFixed(1)} s).`);
+  process.exit(0);
+})();

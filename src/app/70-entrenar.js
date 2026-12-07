@@ -11,7 +11,7 @@ function srsStep(s, ok, now = Date.now()) {
 function puzzleRatingStep(R, rating, ok) {
   const K = R.n < 20 ? 48 : 24;
   const exp = 1 / (1 + Math.pow(10, (rating - R.r) / 400)), d = Math.round(K * ((ok ? 1 : 0) - exp));
-  R.r = Math.max(400, R.r + d); R.n++;
+  R.r = Math.max(400, R.r + d); R.n++; R.t = Date.now();   // t: para desempatar al sincronizar (1.71.1)
   return d;
 }
 function trainerUserTurn() { return trainer.side === 0 || cur().state.t === trainer.side; }

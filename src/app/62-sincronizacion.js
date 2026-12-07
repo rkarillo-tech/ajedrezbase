@@ -69,7 +69,9 @@ const SYNC_LS = {
   ajedrezSettings: { obj: true, merge: (a, b) => ((b._m || 0) > (a._m || 0) ? Object.assign({}, a, b) : a) },
   ajedrezProblemas: { obj: true, merge: byEntry(moreReps) },
   ajedrezRepasos: { obj: true, merge: byEntry(moreReps) },
-  ajedrezNivelProblemas: { obj: true, merge: (a, b) => ((b.n || 0) > (a.n || 0) ? b : a) },
+  // Más problemas resueltos; con los mismos, el último que se resolvió (t, desde la 1.71.1) y si no, el nivel más alto:
+  // así el resultado es el mismo lo combine quien lo combine
+  ajedrezNivelProblemas: { obj: true, merge: (a, b) => { const k = x => [x.n || 0, x.t || 0, x.r || 0]; const A = k(a), B = k(b); for (let i = 0; i < 3; i++) if (A[i] !== B[i]) return B[i] > A[i] ? b : a; return a; } },
   ajedrezExamenes: { merge: (a, b) => { const m = new Map(); a.concat(b).forEach(x => m.set(x.t, x)); return [...m.values()].sort((x, y) => x.t - y.t).slice(-30); } },
   // Actividad: cada dispositivo anota lo suyo y el día es la suma (1.71; actMergeDay, en 74-hoy.js)
   ajedrezActividad: { obj: true, merge: (a, b) => { const out = Object.assign({}, a); for (const [d, v] of Object.entries(b)) out[d] = isObj(out[d]) && isObj(v) ? actMergeDay(out[d], v) : out[d] || v; return out; } },

@@ -96,6 +96,18 @@ La IA local (Ollama) se equivocaba al explicar posiciones (piezas que no atacaba
 - **I13**. Tablas reclamables (3 repeticiones, 50 jugadas) frente a automáticas (5 y 75): en una aplicación de estudio el cierre automático es lo esperable; como mucho, un ajuste «reglas de torneo».
 - **I14**. Primera sesión con tres acciones principales y el modo básico: es opinión; ya hay «🧭 Guíame» y el modo básico. Revisar sólo si alguien se pierde.
 - **I25**. Reorganizar los módulos de `src/app/`: coste alto y beneficio difuso; no se hace.
+- ✅ **I06** (1.71.1). El borrador de la partida no avisaba si no se podía guardar por falta de espacio: ahora avisa una vez con «⬇ Descargar .pgn». (Faltaba en esta lista: la auditoría de la 1.71.0 lo recordó.)
+- ✅ **I02 (resto)** (1.71.1). Nivel de problemas con el mismo número de ejercicios en dos dispositivos: desempate fijo (último resuelto, `t`; si no, el más alto).
+
+## J. Auditoría externa de la 1.71.0: el profesor y los comentarios (7/12/2026)
+
+Seis hallazgos sobre el profesor, todos ciertos al comprobarlos contra el código (los textos de captura al paso y séptima, y el desempate del nivel, reproducidos). Los baratos se corrigieron en la 1.71.1 con pruebas (secciones «1.71.1» de `test_logica.js`).
+
+- ✅ **J1–J5** (1.71.1). Explicación de la jugada aceptada (no la del motor); «¿Qué otras jugadas valían?» y «¿Cómo sigue?» con respuesta directa; captura al paso y torre en séptima; el modo profesor revisa también las aperturas con nombre; el error repetido de la partida recibe refutación y pista; «👁 Ver la solución» tras la tercera pista.
+- **J6. «¿Qué ha cambiado?» tras la jugada del rival** (siguiente versión, 1.72.0). En la partida contra la CPU y en el estudio, un botón a petición (no frena la partida) que explica la última jugada de cualquiera de los dos bandos: jaque o amenaza comprobada, pieza que se queda sin defensor, defensa nueva, desarrollo. Con flechas que se quitan al cambiar de posición. Reutiliza `thinkStepText`, `attackedTargets` y `defendedTargets`. Es lo más útil del informe para quien juega contra la CPU.
+- **J7. Probar y comparar en una rama temporal**. Desde el ejercicio resuelto, jugar una continuación («¿y si Aa4? ¿y si Axc6?») y volver, sin tocar la partida ni sus comentarios. En parte ya se puede con las variantes del PGN; lo nuevo sería llevar el estado entre pistas, intentos y ramas. Coste medio.
+- **J8. Medir si se ha entendido la idea**. Preguntas comprobables tocando casillas («¿qué pieza defiende ahora e5?», «¿qué peón desaparece en la captura al paso?») guardadas en la memoria del entrenador, antes o después de una pista. Lo mejor del informe desde el punto de vista pedagógico, pero necesita ejemplos revisados por alguien que enseñe ajedrez y conviene hacerlo junto con el tablero por teclado (**B6**).
+- No se hace: guardar en el PGN los intentos fallidos de la partida contra la CPU (ensucia la partida; la memoria del entrenador ya registra los fallos).
 
 ## Orden previsto
 
@@ -116,4 +128,6 @@ La IA local (Ollama) se equivocaba al explicar posiciones (piezas que no atacaba
 15. ✅ 1.69.0: D3.
 16. ✅ 1.70.0: H1 y H2 · ✅ 1.70.1: los 12 fallos de la auditoría (I).
 17. ✅ 1.71.0: I02 e I03 (sincronización), I16, I24 e I15.
-18. Después: B6 (I17), B7, D5 (I21, I22), H3 e I23 según haga falta. D1 queda pendiente de que lo revise una persona.
+18. ✅ 1.71.1: J1–J5, I06 y el desempate del nivel (correcciones de la auditoría del profesor).
+19. 1.72.0: J6 («¿Qué ha cambiado?» tras la jugada del rival).
+20. Después: B6 (I17) junto con J8, J7, B7, D5 (I21, I22), H3 e I23 según haga falta. D1 queda pendiente de que lo revise una persona.

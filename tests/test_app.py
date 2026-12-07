@@ -2529,13 +2529,20 @@ def prueba_entrenador(browser):
     pg.fill("#coachWhy", "quiero ganar material"); pg.press("#coachWhy", "Enter")
     comprobar("Anotado" in pg.inner_text("#coachBox") and pg.evaluate("Coach.state") == "ask", "Intro en «Tu idea» la anota y pide la jugada")
     pg.evaluate("playMove(Chess.moveFromUci(Coach.ex.node.state, 'a1a8'), 'user')")
-    comprobar("justo lo que se jugó en la partida" in pg.inner_text("#coachBox"), "repetir el error de la partida se detecta")
+    pg.wait_for_function("Coach.state === 'ask' && Coach.attempts === 1", timeout=30000)
+    comprobar("lo que se jugó en la partida" in pg.inner_text("#coachBox") and pg.evaluate("Coach.hint") == 1 and pg.evaluate("cur() === Coach.ex.node"),
+              "repetir el error de la partida se detecta, no se hace y llega la primera pista (1.71.1)")
     pg.evaluate("playMove(Chess.moveFromUci(Coach.ex.node.state, 'd1d5'), 'user')")
     pg.wait_for_function("Coach.state === 'solved'", timeout=30000)
     pg.wait_for_timeout(300)
     comprobar(pg.evaluate("Object.values(Lib.games.get(Coach.ex.d.rec.id).drills || {}).length") == 1, "lo resuelto cuenta para el repaso de tus errores")
     comprobar("Tu idea: «quiero ganar material»" in pg.inner_text("#coachBox"), "al resolver, tu idea anotada se enseña junto a la línea del motor para compararlas")
-    comprobar(pg.locator("#coachAsk").count() == 1 and pg.locator("#coachBox [data-co-q]").count() >= 2, "al terminar el ejercicio se puede seguir preguntando (con preguntas rápidas)")
+    comprobar(pg.locator("#coachAsk").count() == 1 and pg.locator("#coachBox [data-co=alts]").count() == 1 and pg.locator("#coachBox [data-co=cont]").count() == 1 and pg.locator("#coachBox [data-co-q]").count() >= 1,
+              "al terminar el ejercicio se puede seguir preguntando (con preguntas rápidas)")
+    pg.click("#coachBox [data-co=cont]")
+    comprobar(pg.evaluate("Coach.chat.length") == 1 and "Después de" in pg.inner_text("#coachBox .coach-answer") and "escribe por ejemplo" not in pg.inner_text("#coachBox .coach-answer"),
+              "«¿Cómo sigue?» responde con la continuación, sin pedir que escribas una jugada (1.71.1)")
+    pg.evaluate("Coach.chat = []; coachPanel()")
     pg.fill("#coachAsk", "¿y si juego Ta8+?"); pg.press("#coachAsk", "Enter")
     pg.wait_for_function("!Coach.chatBusy && Coach.chat.length === 1", timeout=30000)
     comprobar("valoración" in pg.inner_text("#coachBox .coach-answer") and "Ta8" in pg.inner_text("#coachBox .coach-answer"), "una pregunta sobre otra jugada se responde con la valoración del motor")
