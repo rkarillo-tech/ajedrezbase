@@ -2609,6 +2609,10 @@ def prueba_entrenador(browser):
               "una jugada mala no se hace: se marca en rojo y llega la primera pista")
     pg.evaluate("playMove(Chess.moveFromUci(Coach.ex.node.state, Coach.ex.best), 'user')")
     pg.wait_for_function("Coach.state === 'solved'", timeout=30000)
+    if pg.evaluate("SqQ.active"):
+        # 1.73.0 (J8): si la jugada deja algo que preguntar, primero la pregunta; la explicación espera
+        comprobar("🎯" in pg.inner_text("#coachBox") and "Línea" not in pg.inner_text("#coachBox"), "al resolver, primero la pregunta de la idea, sin la explicación")
+        pg.click("#coachBox [data-sqq=reveal]")
     comprobar("¡Exacto!" in pg.inner_text("#coachBox") and "Línea" in pg.inner_text("#coachBox"), "la buena se acepta y se explica con la línea del motor")
     pg.click("#coachBox [data-co=next]")
     pg.wait_for_function("Coach.state === 'ask' && Coach.ex.kind === 'drill'", timeout=30000)
@@ -2622,6 +2626,7 @@ def prueba_entrenador(browser):
     pg.evaluate("playMove(Chess.moveFromUci(Coach.ex.node.state, 'd1d5'), 'user')")
     pg.wait_for_function("Coach.state === 'solved'", timeout=30000)
     pg.wait_for_timeout(300)
+    if pg.evaluate("SqQ.active"): pg.click("#coachBox [data-sqq=reveal]")   # J8: la pregunta de la idea, sin contestar
     comprobar(pg.evaluate("Object.values(Lib.games.get(Coach.ex.d.rec.id).drills || {}).length") == 1, "lo resuelto cuenta para el repaso de tus errores")
     comprobar("Tu idea: «quiero ganar material»" in pg.inner_text("#coachBox"), "al resolver, tu idea anotada se enseña junto a la línea del motor para compararlas")
     comprobar(pg.locator("#coachAsk").count() == 1 and pg.locator("#coachBox [data-co=alts]").count() == 1 and pg.locator("#coachBox [data-co=cont]").count() == 1 and pg.locator("#coachBox [data-co-q]").count() >= 1,
@@ -2649,6 +2654,7 @@ def prueba_entrenador(browser):
     buena = pg.evaluate("(() => { const s = Coach.ex.node.state, L = Chess.legal(s), m = Chess.moveFromUci(s, Coach.ex.best, L); return formatSan(Chess.san(s, m, L), 'es', s.t).replace(/[+#]/g, ''); })()")
     pg.fill("#coachWhy", f"{buena} porque ataca dos piezas"); pg.press("#coachWhy", "Enter")
     pg.wait_for_function("Coach.state === 'solved'", timeout=30000)
+    if pg.evaluate("SqQ.active"): pg.click("#coachBox [data-sqq=reveal]")
     comprobar("Tu idea: «ataca dos piezas»" in pg.inner_text("#coachBox") and "Línea" in pg.inner_text("#coachBox"),
               "si la idea empieza por una jugada («Cf3 porque…»), Intro la juega y tu razonamiento se enseña junto a la línea del motor")
     pg.click("#coachBox [data-co=end]")
